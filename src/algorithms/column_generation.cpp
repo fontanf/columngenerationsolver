@@ -2018,10 +2018,12 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
     // branching decisions rule out ('PricingSolver::infeasible_columns'),
     // e.g. columns generated at the parent of a branch-and-price node that
     // violate its branching decision: the column pool search would add them
-    // to the linear program.
+    // to the linear program. Also checked without fixed column nor branching
+    // decision: a 'PricingSolver' may rule out columns which are only valid
+    // when other columns are fixed, like the 'infeasible_columns' call of
+    // each attempt, which is unconditional.
     std::unordered_set<std::shared_ptr<const Column>> infeasible_pool_columns;
-    if (!parameters.column_pool.empty()
-            && (!parameters.fixed_columns.empty() || !parameters.branching_decisions.empty())) {
+    if (!parameters.column_pool.empty()) {
         for (const auto& column: model.pricing_solver->infeasible_columns(
                     parameters.column_pool,
                     parameters.fixed_columns,
