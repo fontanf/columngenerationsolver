@@ -146,6 +146,13 @@ struct ColumnGenerationParameters: Parameters
     Counter maximum_number_of_cutting_plane_iterations = -1;
 
     /**
+     * Maximum number of robust cuts activated at each cutting-plane round
+     * (the most violated ones; see 'Cut::robust'). A single non-robust cut is
+     * activated at a round, when no robust cut is violated.
+     */
+    Counter maximum_number_of_robust_cuts_per_round = 50;
+
+    /**
      * Objective cutoff: this call need not find or prove anything for a
      * solution that would not be strictly better than this value
      * (sense-aware: strictly less for Minimize, strictly greater for
@@ -245,6 +252,7 @@ struct ColumnGenerationParameters: Parameters
             << std::setw(width) << std::left << "Automatic directional smoothing: " << automatic_directional_smoothing << std::endl
             << std::setw(width) << std::left << "Maximum number of iterations: " << maximum_number_of_iterations << std::endl
             << std::setw(width) << std::left << "Maximum number of cutting-plane iterations: " << maximum_number_of_cutting_plane_iterations << std::endl
+            << std::setw(width) << std::left << "Max. robust cuts per round: " << maximum_number_of_robust_cuts_per_round << std::endl
             << std::setw(width) << std::left << "Objective cutoff: " << objective_cutoff << std::endl
             << std::setw(width) << std::left << "Optimality tolerance: " << optimality_tolerance << std::endl
             << std::setw(width) << std::left << "Tabu size: " << tabu.size() << std::endl
@@ -264,6 +272,7 @@ struct ColumnGenerationParameters: Parameters
                 {"AutomaticDirectionalSmoothing", automatic_directional_smoothing},
                 {"MaximumNumberOfIterations", maximum_number_of_iterations},
                 {"MaximumNumberOfCuttingPlaneIterations", maximum_number_of_cutting_plane_iterations},
+                {"MaximumNumberOfRobustCutsPerRound", maximum_number_of_robust_cuts_per_round},
                 {"ObjectiveCutoff", objective_cutoff},
                 {"OptimalityTolerance", optimality_tolerance},
                 {"TabuSize", tabu.size()},

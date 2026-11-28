@@ -116,8 +116,8 @@ bool cut_is_violated(
  * ['lower_bound', 'upper_bound'] -- 0 if it's satisfied (even if only
  * barely, unlike 'cut_is_violated' this doesn't account for
  * 'feasibility_tolerance'). Used to rank violated cuts against each
- * other and activate only the most violated one per round, not to decide
- * whether a cut is violated at all.
+ * other and activate the most violated ones at each round (see
+ * 'Cut::robust'), not to decide whether a cut is violated at all.
  */
 Value cut_violation(
         const Model& model,
@@ -2134,8 +2134,9 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
     };
 
     // Cuts the most recent 'separate_cuts' call confirmed violated but
-    // didn't activate this round (only the single most violated cut ever
-    // gets activated per round -- see below). Checked first, before
+    // didn't activate this round (at each round, only the most violated
+    // robust cuts, or the single most violated non-robust cut, get
+    // activated -- see below). Checked first, before
     // calling 'separate_cuts' again, so a cut that isn't needed yet but
     // will be in a round or two doesn't cost a fresh (potentially
     // expensive) separation call. Replaced wholesale by the next
@@ -2348,21 +2349,51 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
         bool last_round_with_pricing = false;
 
         if (try_cutting_planes) {
+            // Cuts to activate among violated candidates: the most violated
+            // robust cuts (at most 'maximum_number_of_robust_cuts_per_round'),
+            // or, if none is robust, the single most violated non-robust cut
+            // (see 'Cut::robust').
+            auto select_cuts = [&parameters](
+                    std::vector<std::pair<std::shared_ptr<const Cut>, Value>>& violated_cuts)
+            {
+                std::vector<std::shared_ptr<const Cut>> selected_cuts;
+                std::stable_sort(
+                        violated_cuts.begin(),
+                        violated_cuts.end(),
+                        [](const std::pair<std::shared_ptr<const Cut>, Value>& p1,
+                            const std::pair<std::shared_ptr<const Cut>, Value>& p2)
+                        {
+                            return p1.second > p2.second;
+                        });
+                for (const auto& p: violated_cuts) {
+                    if (!p.first->robust)
+                        continue;
+                    if (parameters.maximum_number_of_robust_cuts_per_round >= 0
+                            && (Counter)selected_cuts.size() >= parameters.maximum_number_of_robust_cuts_per_round) {
+                        break;
+                    }
+                    selected_cuts.push_back(p.first);
+                }
+                if (selected_cuts.empty() && !violated_cuts.empty())
+                    selected_cuts.push_back(violated_cuts.front().first);
+                return selected_cuts;
+            };
+
             // Look for a still-violated cut among 'pending_separated_cuts'
             // (the last 'separate_cuts' call's own leftovers) before ever
             // calling the (potentially expensive) separation routine
             // again -- a cut that isn't needed yet but was violated a
             // round or two ago (see the removal pass below) is often
             // needed again very soon, at no cost beyond evaluating it
-            // against the current relaxation. Only the single most
-            // violated one gets activated, exactly like a freshly
-            // separated cut below: adding every violated cut at once
-            // would grow the master LP faster than the relaxation
-            // actually needs, since a later round can always add another
-            // once this one alone no longer suffices.
+            // against the current relaxation. The cuts are selected like
+            // freshly separated cuts below ('select_cuts'): a single
+            // non-robust cut, since adding every violated one at once would
+            // grow the master LP and make the pricing harder faster than
+            // the relaxation actually needs (a later round can always add
+            // another once this one alone no longer suffices), but several
+            // robust cuts, which leave the pricing as hard.
             {
-                std::shared_ptr<const Cut> best_cut = nullptr;
-                Value best_violation = 0.0;
+                std::vector<std::pair<std::shared_ptr<const Cut>, Value>> violated_cuts;
                 for (const std::shared_ptr<const Cut>& cut: pending_separated_cuts) {
                     bool already_active = std::any_of(
                             solver_cuts.begin(), solver_cuts.end(),
@@ -2374,14 +2405,9 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
                         continue;
                     if (!cut_is_violated(model, *cut, output.relaxation_solution))
                         continue;
-                    Value violation = cut_violation(model, *cut, output.relaxation_solution);
-                    if (best_cut == nullptr || violation > best_violation) {
-                        best_cut = cut;
-                        best_violation = violation;
-                    }
+                    violated_cuts.push_back({cut, cut_violation(model, *cut, output.relaxation_solution)});
                 }
-                if (best_cut != nullptr)
-                    new_cuts.push_back(best_cut);
+                new_cuts = select_cuts(violated_cuts);
             }
 
             // Only once that has nothing to offer, separate cuts from the
@@ -2409,20 +2435,14 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
                 // now can pick up one of this same batch's other cuts
                 // without a fresh separation call.
                 pending_separated_cuts.clear();
-                std::shared_ptr<const Cut> best_cut = nullptr;
-                Value best_violation = 0.0;
+                std::vector<std::pair<std::shared_ptr<const Cut>, Value>> violated_cuts;
                 for (const std::shared_ptr<const Cut>& cut: separated_cuts) {
                     if (!cut_is_violated(model, *cut, output.relaxation_solution))
                         continue;
                     pending_separated_cuts.push_back(cut);
-                    Value violation = cut_violation(model, *cut, output.relaxation_solution);
-                    if (best_cut == nullptr || violation > best_violation) {
-                        best_cut = cut;
-                        best_violation = violation;
-                    }
+                    violated_cuts.push_back({cut, cut_violation(model, *cut, output.relaxation_solution)});
                 }
-                if (best_cut != nullptr)
-                    new_cuts.push_back(best_cut);
+                new_cuts = select_cuts(violated_cuts);
             }
 
             last_round_with_pricing = new_cuts.empty()
