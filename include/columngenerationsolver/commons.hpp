@@ -155,6 +155,17 @@ struct Cut
     Value upper_bound = 0.0;
 
     /**
+     * True if the cut is robust: its dual only changes the costs of the
+     * pricing problem, not its structure (e.g. a cut on the arcs of a
+     * network), so activating several robust cuts at once doesn't make the
+     * pricing harder. Several violated robust cuts may be activated at each
+     * cutting-plane round (see
+     * 'ColumnGenerationParameters::maximum_number_of_robust_cuts_per_round'),
+     * a single non-robust one, and only when no robust cut is violated.
+     */
+    bool robust = false;
+
+    /**
      * Tolerance used when checking whether the cut is still active, i.e.
      * whether its value at the current relaxation solution has slack (on
      * both sides, relative to 'lower_bound'/'upper_bound') beyond this
@@ -411,6 +422,11 @@ public:
 
     /**
      * Separate cutting planes from the current relaxation solution.
+     *
+     * Robust cuts (see 'Cut::robust') have priority: the cuts returned should
+     * be the violated robust cuts if some are found, and the separation of
+     * the non-robust cuts is only worth its time otherwise. If both are
+     * returned, only the robust ones are activated.
      *
      * Called by 'column_generation' once the relaxation has converged, when
      * cutting planes are enabled -- either genuinely feasible (Phase 2,
