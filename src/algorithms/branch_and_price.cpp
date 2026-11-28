@@ -89,15 +89,6 @@ const BranchAndPriceOutput columngenerationsolver::branch_and_price(
             return true;
         return (minimize)? cutoff_2 < cutoff_1: cutoff_2 > cutoff_1;
     };
-    auto current_cutoff = [&objective_cutoff, &output, &better_cutoff]()
-    {
-        Value cutoff = objective_cutoff;
-        if (output.solution.feasible()
-                && better_cutoff(cutoff, output.solution.objective_value())) {
-            cutoff = output.solution.objective_value();
-        }
-        return cutoff;
-    };
 
     // Open-node queue, ordered best-bound-first (sense-aware). The global
     // dual bound at any point is the bound of the node at the front of the
@@ -203,7 +194,7 @@ const BranchAndPriceOutput columngenerationsolver::branch_and_price(
             // the objective cutoff (the running incumbent, or a cutoff of
             // the caller), instead of always solving to full convergence
             // first.
-            column_generation_parameters.objective_cutoff = current_cutoff();
+            column_generation_parameters.objective_cutoff = objective_cutoff;
             if (node->parent == nullptr) {
                 column_generation_parameters.phase_callback = [&algorithm_formatter](
                         bool solve_feasibility)
@@ -269,7 +260,7 @@ const BranchAndPriceOutput columngenerationsolver::branch_and_price(
                         node->bound,
                         node->depth,
                         branching_decisions,
-                        current_cutoff()};
+                        objective_cutoff};
                 BranchAndPriceNodeCallbackOutput callback_output
                     = parameters.node_callback(callback_input);
                 if (better_cutoff(objective_cutoff, callback_output.objective_cutoff))
@@ -305,13 +296,12 @@ const BranchAndPriceOutput columngenerationsolver::branch_and_price(
 
         // Prune if this node cannot contain a solution strictly better than
         // the objective cutoff (the incumbent, or a cutoff of the caller).
-        Value cutoff = current_cutoff();
-        if (cutoff != no_cutoff) {
-            if (minimize && node->bound >= cutoff - FFOT_TOL) {
+        if (objective_cutoff != no_cutoff) {
+            if (minimize && node->bound >= objective_cutoff - FFOT_TOL) {
                 algorithm_formatter.print_branch_and_price_iteration(output.number_of_nodes, node->depth, relaxation);
                 continue;
             }
-            if (!minimize && node->bound <= cutoff + FFOT_TOL) {
+            if (!minimize && node->bound <= objective_cutoff + FFOT_TOL) {
                 algorithm_formatter.print_branch_and_price_iteration(output.number_of_nodes, node->depth, relaxation);
                 continue;
             }
@@ -321,6 +311,8 @@ const BranchAndPriceOutput columngenerationsolver::branch_and_price(
         // incumbent; no children.
         if (node->relaxation_solution->feasible()) {
             algorithm_formatter.update_solution(*node->relaxation_solution);
+            if (better_cutoff(objective_cutoff, output.solution.objective_value()))
+                objective_cutoff = output.solution.objective_value();
             algorithm_formatter.print_branch_and_price_iteration(output.number_of_nodes, node->depth, relaxation);
             continue;
         }
@@ -408,7 +400,7 @@ const BranchAndPriceOutput columngenerationsolver::branch_and_price(
                 column_generation_parameters.initial_cuts = node->cuts;
                 column_generation_parameters.fixed_columns = parameters.fixed_columns;
                 column_generation_parameters.branching_decisions = child_branching_decisions;
-                column_generation_parameters.objective_cutoff = current_cutoff();
+                column_generation_parameters.objective_cutoff = objective_cutoff;
                 column_generation_parameters.maximum_number_of_iterations
                     = parameters.strong_branching_maximum_number_of_iterations;
                 // Strong-branching evaluations are capped, throwaway
@@ -487,7 +479,7 @@ const BranchAndPriceOutput columngenerationsolver::branch_and_price(
     }
 
     output.optimal = nodes.empty() && !parameters.timer.needs_to_end();
-    output.objective_cutoff = current_cutoff();
+    output.objective_cutoff = objective_cutoff;
 
     algorithm_formatter.end();
     return output;
