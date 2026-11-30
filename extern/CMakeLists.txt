@@ -54,10 +54,15 @@ endif()
 if(COLUMNGENERATIONSOLVER_USE_XPRESS)
     set(MATHOPTSOLVERSCMAKE_USE_XPRESS ON)
 endif()
+if(COLUMNGENERATIONSOLVER_USE_KNITRO)
+    set(MATHOPTSOLVERSCMAKE_USE_KNITRO ON)
+endif()
+set(MATHOPTSOLVERSCMAKE_BUILD_TESTS OFF)
+set(MATHOPTSOLVERSCMAKE_BUILD_APP OFF)
 FetchContent_Declare(
     mathoptsolverscmake
     GIT_REPOSITORY https://github.com/fontanf/mathoptsolverscmake.git
-    GIT_TAG f98a9547657a6917659a5397d2f3bb54074293c2
+    GIT_TAG 70f93928c176a87f715744965c9d61843d3e9fcc
     #SOURCE_DIR "${PROJECT_SOURCE_DIR}/../mathoptsolverscmake/"
     EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(mathoptsolverscmake)

@@ -37,6 +37,12 @@ if(COLUMNGENERATIONSOLVER_USE_CPLEX)
     target_link_libraries(ColumnGenerationSolver_columngenerationsolver PUBLIC
         MathOptSolversCMake::cplex)
 endif()
+if(COLUMNGENERATIONSOLVER_USE_KNITRO)
+    target_compile_definitions(ColumnGenerationSolver_columngenerationsolver PUBLIC
+        KNITRO_FOUND=1)
+    target_link_libraries(ColumnGenerationSolver_columngenerationsolver PUBLIC
+        MathOptSolversCMake::knitro)
+endif()
 add_library(ColumnGenerationSolver::columngenerationsolver ALIAS ColumnGenerationSolver_columngenerationsolver)
 set_target_properties(ColumnGenerationSolver_columngenerationsolver PROPERTIES OUTPUT_NAME "columngenerationsolver")
 install(TARGETS ColumnGenerationSolver_columngenerationsolver)
