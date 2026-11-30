@@ -62,6 +62,11 @@ public:
     virtual void set_time_limit(double time_limit) = 0;
     /** 'true' iff the last 'solve()' proved the LP infeasible. */
     virtual bool infeasible() const = 0;
+    /**
+     * 'true' iff the last 'solve()' found an optimal solution (not, for
+     * example, after reaching a limit or ending with an unknown status).
+     */
+    virtual bool optimal() const = 0;
     virtual Value objective() const = 0;
     virtual Value dual(RowIdx row) const = 0;
     virtual Value primal(ColIdx col) const = 0;
@@ -171,6 +176,8 @@ public:
     }
 
     bool infeasible() const { return model_.isProvenPrimalInfeasible(); }
+
+    bool optimal() const { return model_.isProvenOptimal(); }
 
     Value objective() const { return model_.objectiveValue(); }
     Value dual(RowIdx row) const { return model_.dualRowSolution()[row]; }
@@ -294,6 +301,8 @@ public:
 
     bool infeasible() const { return model_.getModelStatus() == HighsModelStatus::kInfeasible; }
 
+    bool optimal() const { return model_.getModelStatus() == HighsModelStatus::kOptimal; }
+
     Value objective() const { return model_.getObjectiveValue(); }
     Value dual(RowIdx row) const { return model_.getSolution().row_dual[row]; }
     Value primal(ColIdx col) const { return model_.getSolution().col_value[col]; }
@@ -379,6 +388,8 @@ public:
     }
 
     bool infeasible() const { return cplex_.getStatus() == IloAlgorithm::Infeasible; }
+
+    bool optimal() const { return cplex_.getStatus() == IloAlgorithm::Optimal; }
 
     Value objective() const { return cplex_.getObjValue(); }
     Value dual(RowIdx row) const { return cplex_.getDual(ranges_[row]); }
@@ -541,6 +552,8 @@ public:
     }
 
     bool infeasible() const { return lp_status_ == XPRS_LP_INFEAS; }
+
+    bool optimal() const { return lp_status_ == XPRS_LP_OPTIMAL; }
 
     Value objective() const
     {
@@ -744,6 +757,8 @@ public:
             return true;
         return false;
     }
+
+    bool optimal() const { return status_ == KN_RC_OPTIMAL_OR_SATISFACTORY; }
 
     Value objective() const { return objective_; }
 

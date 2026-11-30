@@ -670,6 +670,21 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
             const std::vector<std::shared_ptr<const Column>>& nonzero_real_columns) -> bool
     {
         auto start_dummy_free_verification = std::chrono::high_resolution_clock::now();
+        if (nonzero_real_columns.empty()) {
+            // Without columns, the rows are satisfied iff they contain 0.
+            bool ok = true;
+            for (RowIdx row = 0; row < (RowIdx)lp_row_lower_bounds.size(); ++row) {
+                if (lp_row_lower_bounds[row] > FFOT_TOL
+                        || lp_row_upper_bounds[row] < -FFOT_TOL) {
+                    ok = false;
+                    break;
+                }
+            }
+            auto end_dummy_free_verification = std::chrono::high_resolution_clock::now();
+            input.output.time_dummy_free_verification += std::chrono::duration_cast<std::chrono::duration<double>>(
+                    end_dummy_free_verification - start_dummy_free_verification).count();
+            return ok;
+        }
         std::unique_ptr<LinearProgrammingSolver> verification_solver = make_linear_programming_solver(
                 input.parameters.solver_name,
                 input.model.objective_sense,
@@ -695,7 +710,11 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
                     is_static? column->upper_bound: std::numeric_limits<Value>::infinity());
         }
         verification_solver->solve();
-        bool ok = !verification_solver->infeasible();
+        // Only an optimal solution proves that the columns satisfy the rows
+        // (the objective is zero): the solver may also end without proving
+        // anything, for example HiGHS with the status 'Unknown' on an
+        // infeasible LP, and Phase 2 would then start infeasible.
+        bool ok = verification_solver->optimal();
         auto end_dummy_free_verification = std::chrono::high_resolution_clock::now();
         input.output.time_dummy_free_verification += std::chrono::duration_cast<std::chrono::duration<double>>(
                 end_dummy_free_verification - start_dummy_free_verification).count();
