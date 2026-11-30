@@ -709,14 +709,32 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
     // 'infeasible_columns' can only rule out columns it's actually shown
     // -- static columns plus whatever generated columns are being warm-
     // started into this attempt, the same two sets 'infeasible_columns'
-    // below is checked against.
+    // below is checked against -- and the columns of the column pool: the
+    // pricing solver may rule out more columns as the column generation
+    // goes (e.g. after a reduced cost fixing), and the columns of the pool
+    // it rules out are removed from it, so that the column pool search
+    // doesn't add them back to the linear program.
     std::vector<std::shared_ptr<const Column>> candidate_columns = input.model.static_columns;
     candidate_columns.insert(
             candidate_columns.end(),
             input.initial_columns.begin(),
             input.initial_columns.end());
-    std::vector<std::shared_ptr<const Column>> infeasible_columns
+    candidate_columns.insert(
+            candidate_columns.end(),
+            input.column_pool.begin(),
+            input.column_pool.end());
+    std::vector<std::shared_ptr<const Column>> infeasible_columns_vector
         = input.model.pricing_solver->infeasible_columns(candidate_columns, input.parameters.fixed_columns, input.parameters.branching_decisions);
+    std::unordered_set<std::shared_ptr<const Column>> infeasible_columns(
+            infeasible_columns_vector.begin(),
+            infeasible_columns_vector.end());
+    for (const std::shared_ptr<const Column>& column: infeasible_columns_vector) {
+        // The pool identifies equal columns (same rows and objective
+        // coefficient), so only the column itself is removed.
+        auto pool_it = input.column_pool.find(column);
+        if (pool_it != input.column_pool.end() && *pool_it == column)
+            input.column_pool.erase(pool_it);
+    }
     std::vector<int8_t> feasible(input.model.static_columns.size(), 1);
 
     // Add dummy columns. Phase 2 (optimality) has none at all: it is only
@@ -804,8 +822,7 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
             continue;
 
         // Check column feasibility.
-        if (std::find(infeasible_columns.begin(), infeasible_columns.end(), column)
-                != infeasible_columns.end())
+        if (infeasible_columns.find(column) != infeasible_columns.end())
             continue;
 
         std::vector<RowIdx> ri;
@@ -874,8 +891,7 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
         input.model.check_generated_column(column);
 
         // Check column feasibility.
-        if (std::find(infeasible_columns.begin(), infeasible_columns.end(), column)
-                != infeasible_columns.end()) {
+        if (infeasible_columns.find(column) != infeasible_columns.end()) {
             continue;
         }
 

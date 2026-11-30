@@ -299,6 +299,12 @@ public:
      *   (static columns, or ones warm-started in from an ancestor node)
      *   and now violate it -- this is what retroactively excludes those.
      *
+     * It may also depend on the state of the 'PricingSolver', for
+     * example arcs of its networks removed by reduced cost fixing: it is
+     * also called on the column pool at each attempt, and the columns it
+     * rules out are removed from it. A column ruled out must then stay
+     * ruled out until the end of the column generation call.
+     *
      * Called once per column generation attempt, not once per
      * 'solve_pricing' call, so it's the wrong place for any setup a
      * 'PricingSolver' wants to reuse across those calls -- pass whatever
