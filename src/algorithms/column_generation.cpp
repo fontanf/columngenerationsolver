@@ -1214,6 +1214,8 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
 
         // Solve LP
         auto start_lpsolve = std::chrono::high_resolution_clock::now();
+        // The time check below isn't reached while the LP solver runs.
+        solver->set_time_limit(input.parameters.timer.remaining_time());
         solver->solve();
         auto end_lpsolve = std::chrono::high_resolution_clock::now();
         auto time_span_lpsolve = std::chrono::duration_cast<std::chrono::duration<double>>(end_lpsolve - start_lpsolve);
