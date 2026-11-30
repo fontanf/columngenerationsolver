@@ -450,6 +450,37 @@ public:
     }
 
     /**
+     * Whether two columns with the same objective coefficient and the same
+     * row coefficients are the same column (see 'ColumnHasher').
+     *
+     * By default, they are. Override it, together with 'hash_extra', when
+     * 'Column::extra' tells apart columns that the rows don't, and other
+     * methods depend on it: for example, schedules or routes with the same
+     * jobs or customers but different times or arcs, with cuts whose
+     * coefficients depend on them ('coefficient') or branching decisions
+     * that rule out one of them ('infeasible_columns'). Otherwise, a column
+     * equal to a known one is discarded as a duplicate.
+     */
+    virtual bool equal_extra(
+            const Column& column_1,
+            const Column& column_2) const
+    {
+        (void)column_1;
+        (void)column_2;
+        return true;
+    }
+
+    /**
+     * Hash of the part of a column compared by 'equal_extra': two columns
+     * that 'equal_extra' finds equal must have the same hash.
+     */
+    virtual std::size_t hash_extra(const Column& column) const
+    {
+        (void)column;
+        return 0;
+    }
+
+    /**
      * Reduced cost of 'column', given 'duals' and (optionally)
      * 'cut_duals'.
      *
@@ -1051,8 +1082,9 @@ inline Value norm(
 
 /**
  * Content hash/equality functor over 'shared_ptr<const Column>': two
- * distinct 'Column' objects with the same objective coefficient and the
- * same multiset of (row, coefficient) elements compare/hash equal --
+ * distinct 'Column' objects with the same objective coefficient, the
+ * same multiset of (row, coefficient) elements, and found equal by
+ * 'PricingSolver::equal_extra' (by default, always) compare/hash equal --
  * indifferent to how many times, or in what order, a logically-identical
  * column was discovered. Used to recognize when a freshly-priced column
  * is logically the same as one already known (e.g. the same route/pattern
@@ -1063,9 +1095,11 @@ struct ColumnHasher
     std::hash<RowIdx> hasher_row;
     std::hash<Value> hasher_value;
     mutable optimizationtools::IndexedMap<Value> elements_tmp;
+    const PricingSolver* pricing_solver;
 
     ColumnHasher(const Model& model):
-        elements_tmp(model.rows.size(), 0) { }
+        elements_tmp(model.rows.size(), 0),
+        pricing_solver(model.pricing_solver.get()) { }
 
     inline bool operator()(
             const std::shared_ptr<const Column>& column_1,
@@ -1086,6 +1120,10 @@ struct ColumnHasher
         for (const LinearTerm& element: column_1->elements)
             if (elements_tmp[element.row] != element.coefficient)
                 return false;
+        if (pricing_solver != nullptr
+                && !pricing_solver->equal_extra(*column_1, *column_2)) {
+            return false;
+        }
         return true;
     }
 
@@ -1100,6 +1138,8 @@ struct ColumnHasher
             hash_tmp += hash_tmp_2;
         }
         optimizationtools::hash_combine(hash, hash_tmp);
+        if (pricing_solver != nullptr)
+            optimizationtools::hash_combine(hash, pricing_solver->hash_extra(*column));
         return hash;
     }
 };
