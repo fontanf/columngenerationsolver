@@ -1605,12 +1605,35 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
                 // Look for negative reduced cost columns.
                 for (const std::shared_ptr<const Column>& column: all_columns) {
 
-                    // Discard columns which have already been generated.
-                    // If they were worth adding to the LP, then they would
-                    // have been added at the previous step (looking for
-                    // column from the pool).
-                    if (input.column_pool.find(column) != input.column_pool.end())
+                    // A column which has already been generated (same
+                    // objective coefficient and same rows) would have been
+                    // added at the previous step (looking for columns from
+                    // the pool) if it was worth adding to the LP, unless
+                    // the cuts tell it apart from the column of the pool
+                    // (cuts whose coefficients don't only depend on the
+                    // rows, e.g. on the arcs of a path): then it is added
+                    // if its reduced cost is negative and better than the
+                    // one of the column of the pool (an identical column has
+                    // the same reduced cost, and may have a slightly
+                    // negative one in the LP).
+                    auto pool_it = input.column_pool.find(column);
+                    if (pool_it != input.column_pool.end()) {
+                        if (input.solver_cuts.empty())
+                            continue;
+                        Value rc = input.model.compute_reduced_cost(input.solve_feasibility, *column, duals_out, cut_duals);
+                        Value rc_pool = input.model.compute_reduced_cost(input.solve_feasibility, **pool_it, duals_out, cut_duals);
+                        bool minimize = (input.model.objective_sense == optimizationtools::ObjectiveDirection::Minimize);
+                        Value tolerance = input.parameters.optimality_tolerance;
+                        if ((minimize && rc < -tolerance && rc < rc_pool - tolerance)
+                                || (!minimize && rc > tolerance && rc > rc_pool + tolerance)) {
+                            // It replaces the column of the pool, so that
+                            // it is carried over to the next attempts.
+                            input.column_pool.erase(pool_it);
+                            input.column_pool.insert(column);
+                            new_columns.push_back(column);
+                        }
                         continue;
+                    }
 
                     // Store these new columns.
                     input.column_pool.insert(column);
