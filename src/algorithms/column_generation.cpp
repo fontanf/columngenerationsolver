@@ -2416,26 +2416,38 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
             // them.
             //
             // On top of that, a cut is only actually dropped once the
-            // relaxation has moved on by more than 1% (sense-aware, relative
-            // to the magnitude of the value recorded when it joined
+            // relaxation has moved on by more than 0.01% (sense-aware,
+            // relative to the magnitude of the value recorded when it joined
             // 'solver_cuts', with an absolute 'FFOT_TOL' floor so a
             // near-zero baseline doesn't collapse the threshold to
             // nothing) -- otherwise a cut that's merely momentarily slack,
             // with nothing else having genuinely changed since it was
             // added, would get removed only to need re-deriving again
-            // almost immediately, for no real gain. This also naturally
-            // prevents the remove/rebuild/re-add/rebuild/remove cycling a
-            // purely slack-based check alone would risk, without having to
-            // separately recognize a cut across being removed and later
-            // re-added, possibly as a different 'Cut' instance for the
-            // same constraint (see 'separate_cuts'). A cut inherited via
+            // almost immediately, for no real gain. This also prevents the
+            // remove/rebuild/re-add/rebuild/remove cycling a purely
+            // slack-based check alone would risk (in a degenerate master,
+            // two cuts alternately added and removed at the same value),
+            // without having to separately recognize a cut across being
+            // removed and later re-added, possibly as a different 'Cut'
+            // instance for the same constraint (see 'separate_cuts'): the
+            // removed cuts are slack at the converged relaxation solution,
+            // which therefore remains optimal without them, so the
+            // relaxation value never decreases from a round to the next,
+            // and a cut can only be removed again after it has increased
+            // by the threshold, a bounded number of times. Any positive
+            // threshold is thus enough; a large one keeps slack cuts in
+            // the master, which can make it much slower (1% kept every cut
+            // of the roots of the branch-and-price of
+            // parallelschedulingsolver, up to 550 dense cuts).
+            //
+            // A cut inherited via
             // 'parameters.initial_cuts' (not "added" this call at all) has
             // no such baseline -- its sense-aware sentinel (see where
             // 'solver_cuts' is built) always counts as "moved on enough",
             // matching how a cut could always be removed on first sight of
             // slack before this scheme existed.
             //
-            // That 1% gate only guards against cycling that could still
+            // That gate only guards against cycling that could still
             // cost something later *this* call -- it's dropped entirely
             // once 'new_cuts' is empty here, since by construction that
             // only happens after a genuine 'separate_cuts' call (not just
@@ -2476,7 +2488,7 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
                     Value progress = (minimize)?
                         (current_value - value_at_addition):
                         (value_at_addition - current_value);
-                    Value progress_threshold = 0.01 * std::abs(value_at_addition) + FFOT_TOL;
+                    Value progress_threshold = 0.0001 * std::abs(value_at_addition) + FFOT_TOL;
                     eligible_for_removal = (progress > progress_threshold);
                 }
 
