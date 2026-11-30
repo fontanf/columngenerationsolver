@@ -53,6 +53,11 @@ public:
             const std::vector<Value>& lower_bound,
             const std::vector<Value>& upper_bound) = 0;
     virtual void solve() = 0;
+    /**
+     * Time limit of the next 'solve()' calls, in seconds; ignored by the
+     * solvers that don't support it.
+     */
+    virtual void set_time_limit(double) { }
     /** 'true' iff the last 'solve()' proved the LP infeasible. */
     virtual bool infeasible() const = 0;
     virtual Value objective() const = 0;
@@ -264,12 +269,35 @@ public:
         // calling thread already holds a HiGHS scheduler with a number of
         // threads other than 1 (see the 'threads' option above). The
         // solution would then be stale, so fail instead of reading it.
-        if (model_.run() == HighsStatus::kError) {
+        // The primal simplex on the presolved LP can cycle (more than 500000
+        // iterations on an LP with 361 rows of parallelschedulingsolver's
+        // branch-and-price, solved in 264 iterations without presolve, the
+        // presolve otherwise making the solves of this branch-and-price up
+        // to 4 times faster): beyond an iteration limit, the LP is solved
+        // again from scratch without presolve.
+        model_.setOptionValue("simplex_iteration_limit", simplex_iteration_limit_);
+        HighsStatus status = model_.run();
+        if (status != HighsStatus::kError
+                && model_.getModelStatus() == HighsModelStatus::kIterationLimit) {
+            model_.setOptionValue("simplex_iteration_limit", kHighsIInf);
+            model_.setOptionValue("presolve", "off");
+            model_.clearSolver();
+            status = model_.run();
+            model_.setOptionValue("presolve", "choose");
+        }
+        if (status == HighsStatus::kError) {
             throw std::runtime_error(
                     "columngenerationsolver::LinearProgrammingSolverHighs::solve: "
                     "HiGHS returned an error; model status: "
                     + model_.modelStatusToString(model_.getModelStatus()) + ".");
         }
+    }
+
+    void set_time_limit(double time_limit)
+    {
+        // The time limit of HiGHS applies to its run time, accumulated over
+        // all the solves of the model.
+        model_.setOptionValue("time_limit", model_.getRunTime() + time_limit);
     }
 
     bool infeasible() const { return model_.getModelStatus() == HighsModelStatus::kInfeasible; }
@@ -281,6 +309,9 @@ public:
 private:
 
     Highs model_;
+
+    /** Iteration limit beyond which an LP is solved again without presolve. */
+    HighsInt simplex_iteration_limit_ = 100000;
 
 };
 

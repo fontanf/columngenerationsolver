@@ -675,6 +675,8 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
                 input.model.objective_sense,
                 lp_row_lower_bounds,
                 lp_row_upper_bounds);
+        std::vector<std::vector<RowIdx>> column_rows;
+        std::vector<std::vector<Value>> column_coefficients;
         for (const std::shared_ptr<const Column>& column: nonzero_real_columns) {
             std::vector<RowIdx> ri;
             std::vector<Value> rc;
@@ -683,6 +685,8 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
                 rc.push_back(element.coefficient);
             }
             append_cut_coefficients(*column, ri, rc);
+            column_rows.push_back(ri);
+            column_coefficients.push_back(rc);
             // Static columns keep their own bounds; generated (initial or
             // priced) columns are added with [0, +inf), matching how they
             // were originally added to the main LP above.
@@ -695,7 +699,26 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
                     is_static? column->upper_bound: std::numeric_limits<Value>::infinity());
         }
         verification_solver->solve();
+        // The solver may also end without proving anything (for example,
+        // HiGHS returns the status 'Unknown' on some infeasible LPs), so the
+        // verdict also requires its solution to satisfy the rows.
         bool ok = !verification_solver->infeasible();
+        if (ok) {
+            std::vector<Value> row_values(lp_row_lower_bounds.size(), 0.0);
+            for (ColIdx col = 0; col < (ColIdx)nonzero_real_columns.size(); ++col) {
+                Value value = verification_solver->primal(col);
+                for (size_t pos = 0; pos < column_rows[col].size(); ++pos)
+                    row_values[column_rows[col][pos]] += value * column_coefficients[col][pos];
+            }
+            for (RowIdx row = 0; row < (RowIdx)row_values.size(); ++row) {
+                Value tolerance = 1e-6 * (std::max)((Value)1.0, std::fabs(row_values[row]));
+                if (row_values[row] < lp_row_lower_bounds[row] - tolerance
+                        || row_values[row] > lp_row_upper_bounds[row] + tolerance) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
         auto end_dummy_free_verification = std::chrono::high_resolution_clock::now();
         input.output.time_dummy_free_verification += std::chrono::duration_cast<std::chrono::duration<double>>(
                 end_dummy_free_verification - start_dummy_free_verification).count();
@@ -715,8 +738,26 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
             candidate_columns.end(),
             input.initial_columns.begin(),
             input.initial_columns.end());
-    std::vector<std::shared_ptr<const Column>> infeasible_columns
+    std::vector<std::shared_ptr<const Column>> infeasible_columns_vector
         = input.model.pricing_solver->infeasible_columns(candidate_columns, input.parameters.fixed_columns, input.parameters.branching_decisions);
+    std::unordered_set<std::shared_ptr<const Column>> infeasible_columns(
+            infeasible_columns_vector.begin(),
+            infeasible_columns_vector.end());
+    // The pricing solver may rule out more columns as the column generation
+    // goes (e.g. after a reduced cost fixing): the columns of the column
+    // pool it rules out are removed from it, so that the column pool search
+    // doesn't add them back to the linear program.
+    if (!input.column_pool.empty()) {
+        std::vector<std::shared_ptr<const Column>> pool_columns(
+                input.column_pool.begin(),
+                input.column_pool.end());
+        for (const auto& column: input.model.pricing_solver->infeasible_columns(
+                    pool_columns,
+                    input.parameters.fixed_columns,
+                    input.parameters.branching_decisions)) {
+            input.column_pool.erase(column);
+        }
+    }
     std::vector<int8_t> feasible(input.model.static_columns.size(), 1);
 
     // Add dummy columns. Phase 2 (optimality) has none at all: it is only
@@ -804,8 +845,7 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
             continue;
 
         // Check column feasibility.
-        if (std::find(infeasible_columns.begin(), infeasible_columns.end(), column)
-                != infeasible_columns.end())
+        if (infeasible_columns.find(column) != infeasible_columns.end())
             continue;
 
         std::vector<RowIdx> ri;
@@ -874,8 +914,7 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
         input.model.check_generated_column(column);
 
         // Check column feasibility.
-        if (std::find(infeasible_columns.begin(), infeasible_columns.end(), column)
-                != infeasible_columns.end()) {
+        if (infeasible_columns.find(column) != infeasible_columns.end()) {
             continue;
         }
 
@@ -1214,6 +1253,8 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
 
         // Solve LP
         auto start_lpsolve = std::chrono::high_resolution_clock::now();
+        // The time check below isn't reached while the LP solver runs.
+        solver->set_time_limit(input.parameters.timer.remaining_time());
         solver->solve();
         auto end_lpsolve = std::chrono::high_resolution_clock::now();
         auto time_span_lpsolve = std::chrono::duration_cast<std::chrono::duration<double>>(end_lpsolve - start_lpsolve);
@@ -1605,12 +1646,35 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
                 // Look for negative reduced cost columns.
                 for (const std::shared_ptr<const Column>& column: all_columns) {
 
-                    // Discard columns which have already been generated.
-                    // If they were worth adding to the LP, then they would
-                    // have been added at the previous step (looking for
-                    // column from the pool).
-                    if (input.column_pool.find(column) != input.column_pool.end())
+                    // A column which has already been generated (same
+                    // objective coefficient and same rows) would have been
+                    // added at the previous step (looking for columns from
+                    // the pool) if it was worth adding to the LP, unless
+                    // the cuts tell it apart from the column of the pool
+                    // (cuts whose coefficients don't only depend on the
+                    // rows, e.g. on the arcs of a path): then it is added
+                    // if its reduced cost is negative and better than the
+                    // one of the column of the pool (an identical column has
+                    // the same reduced cost, and may have a slightly
+                    // negative one in the LP).
+                    auto pool_it = input.column_pool.find(column);
+                    if (pool_it != input.column_pool.end()) {
+                        if (input.solver_cuts.empty())
+                            continue;
+                        Value rc = input.model.compute_reduced_cost(input.solve_feasibility, *column, duals_out, cut_duals);
+                        Value rc_pool = input.model.compute_reduced_cost(input.solve_feasibility, **pool_it, duals_out, cut_duals);
+                        bool minimize = (input.model.objective_sense == optimizationtools::ObjectiveDirection::Minimize);
+                        Value tolerance = input.parameters.optimality_tolerance;
+                        if ((minimize && rc < -tolerance && rc < rc_pool - tolerance)
+                                || (!minimize && rc > tolerance && rc > rc_pool + tolerance)) {
+                            // It replaces the column of the pool, so that
+                            // it is carried over to the next attempts.
+                            input.column_pool.erase(pool_it);
+                            input.column_pool.insert(column);
+                            new_columns.push_back(column);
+                        }
                         continue;
+                    }
 
                     // Store these new columns.
                     input.column_pool.insert(column);
@@ -2416,26 +2480,38 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
             // them.
             //
             // On top of that, a cut is only actually dropped once the
-            // relaxation has moved on by more than 1% (sense-aware, relative
-            // to the magnitude of the value recorded when it joined
+            // relaxation has moved on by more than 0.01% (sense-aware,
+            // relative to the magnitude of the value recorded when it joined
             // 'solver_cuts', with an absolute 'FFOT_TOL' floor so a
             // near-zero baseline doesn't collapse the threshold to
             // nothing) -- otherwise a cut that's merely momentarily slack,
             // with nothing else having genuinely changed since it was
             // added, would get removed only to need re-deriving again
-            // almost immediately, for no real gain. This also naturally
-            // prevents the remove/rebuild/re-add/rebuild/remove cycling a
-            // purely slack-based check alone would risk, without having to
-            // separately recognize a cut across being removed and later
-            // re-added, possibly as a different 'Cut' instance for the
-            // same constraint (see 'separate_cuts'). A cut inherited via
+            // almost immediately, for no real gain. This also prevents the
+            // remove/rebuild/re-add/rebuild/remove cycling a purely
+            // slack-based check alone would risk (in a degenerate master,
+            // two cuts alternately added and removed at the same value),
+            // without having to separately recognize a cut across being
+            // removed and later re-added, possibly as a different 'Cut'
+            // instance for the same constraint (see 'separate_cuts'): the
+            // removed cuts are slack at the converged relaxation solution,
+            // which therefore remains optimal without them, so the
+            // relaxation value never decreases from a round to the next,
+            // and a cut can only be removed again after it has increased
+            // by the threshold, a bounded number of times. Any positive
+            // threshold is thus enough; a large one keeps slack cuts in
+            // the master, which can make it much slower (1% kept every cut
+            // of the roots of the branch-and-price of
+            // parallelschedulingsolver, up to 550 dense cuts).
+            //
+            // A cut inherited via
             // 'parameters.initial_cuts' (not "added" this call at all) has
             // no such baseline -- its sense-aware sentinel (see where
             // 'solver_cuts' is built) always counts as "moved on enough",
             // matching how a cut could always be removed on first sight of
             // slack before this scheme existed.
             //
-            // That 1% gate only guards against cycling that could still
+            // That gate only guards against cycling that could still
             // cost something later *this* call -- it's dropped entirely
             // once 'new_cuts' is empty here, since by construction that
             // only happens after a genuine 'separate_cuts' call (not just
@@ -2476,7 +2552,7 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
                     Value progress = (minimize)?
                         (current_value - value_at_addition):
                         (value_at_addition - current_value);
-                    Value progress_threshold = 0.01 * std::abs(value_at_addition) + FFOT_TOL;
+                    Value progress_threshold = 0.0001 * std::abs(value_at_addition) + FFOT_TOL;
                     eligible_for_removal = (progress > progress_threshold);
                 }
 
