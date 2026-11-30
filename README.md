@@ -18,7 +18,7 @@ Cutting-planes are also supported across algorithms, to strengthen the relaxatio
 
 Solving a problem only requires a couple hundred lines of code (see examples).
 
-A linear programming solver is required. Currently, CLP, Highs, Xpress and CPLEX are supported.
+A linear programming solver is required. Currently, CLP, Highs, Xpress, CPLEX and Knitro are supported.
 
 Features:
 * Algorithms:
