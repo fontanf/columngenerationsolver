@@ -2,6 +2,8 @@
 
 #include "columngenerationsolver/commons.hpp"
 
+#include <cmath>
+
 #if CLP_FOUND
 #include <coin/ClpSimplex.hpp>
 #endif
@@ -53,6 +55,11 @@ public:
             const std::vector<Value>& lower_bound,
             const std::vector<Value>& upper_bound) = 0;
     virtual void solve() = 0;
+    /**
+     * Time limit of the next 'solve()' calls, in seconds (nonnegative,
+     * infinite for no time limit).
+     */
+    virtual void set_time_limit(double time_limit) = 0;
     /** 'true' iff the last 'solve()' proved the LP infeasible. */
     virtual bool infeasible() const = 0;
     virtual Value objective() const = 0;
@@ -155,6 +162,12 @@ public:
     {
         //model_.writeLp("output");
         model_.primal();
+    }
+
+    void set_time_limit(double time_limit)
+    {
+        if (std::isfinite(time_limit))
+            model_.setMaximumWallSeconds(time_limit);
     }
 
     bool infeasible() const { return model_.isProvenPrimalInfeasible(); }
@@ -272,6 +285,13 @@ public:
         }
     }
 
+    void set_time_limit(double time_limit)
+    {
+        // The time limit of HiGHS applies to its run time, accumulated over
+        // all the solves of the model.
+        model_.setOptionValue("time_limit", model_.getRunTime() + time_limit);
+    }
+
     bool infeasible() const { return model_.getModelStatus() == HighsModelStatus::kInfeasible; }
 
     Value objective() const { return model_.getObjectiveValue(); }
@@ -350,6 +370,12 @@ public:
     {
         //std::cout << model_ << std::endl;
         cplex_.solve();
+    }
+
+    void set_time_limit(double time_limit)
+    {
+        if (std::isfinite(time_limit))
+            cplex_.setParam(IloCplex::Param::TimeLimit, time_limit);
     }
 
     bool infeasible() const { return cplex_.getStatus() == IloAlgorithm::Infeasible; }
@@ -500,6 +526,18 @@ public:
         //XPRSwriteprob(problem_, "model.lp", "l");
         //XPRSwriteprob(problem_, "model.mps", "");
         has_basis_ = true;
+    }
+
+    void set_time_limit(double time_limit)
+    {
+        if (!std::isfinite(time_limit))
+            return;
+#ifdef XPRS_TIMELIMIT
+        XPRSsetdblcontrol(problem_, XPRS_TIMELIMIT, time_limit);
+#else
+        // Whole seconds, 0 meaning no time limit.
+        XPRSsetintcontrol(problem_, XPRS_MAXTIME, (std::max)(1, (int)std::ceil(time_limit)));
+#endif
     }
 
     bool infeasible() const { return lp_status_ == XPRS_LP_INFEAS; }
@@ -685,6 +723,14 @@ public:
                     primals_.data(),
                     lambdas_.data()),
                 "KN_get_solution");
+    }
+
+    void set_time_limit(double time_limit)
+    {
+        if (std::isfinite(time_limit)) {
+            check(KN_set_double_param(kc_, KN_PARAM_MAXTIMEREAL, time_limit),
+                    "KN_set_double_param(maxtimereal)");
+        }
     }
 
     bool infeasible() const
