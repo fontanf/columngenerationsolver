@@ -472,7 +472,8 @@ public:
 
     /**
      * Hash of the part of a column compared by 'equal_extra': two columns
-     * that 'equal_extra' finds equal must have the same hash.
+     * that 'equal_extra' finds equal must have the same hash. A zero hash
+     * leaves the hash of the column unchanged.
      */
     virtual std::size_t hash_extra(const Column& column) const
     {
@@ -1138,8 +1139,13 @@ struct ColumnHasher
             hash_tmp += hash_tmp_2;
         }
         optimizationtools::hash_combine(hash, hash_tmp);
-        if (pricing_solver != nullptr)
-            optimizationtools::hash_combine(hash, pricing_solver->hash_extra(*column));
+        // A zero 'hash_extra' (the default) leaves the hash unchanged, so
+        // that the order of the columns in the hash sets doesn't change.
+        if (pricing_solver != nullptr) {
+            std::size_t hash_extra = pricing_solver->hash_extra(*column);
+            if (hash_extra != 0)
+                optimizationtools::hash_combine(hash, hash_extra);
+        }
         return hash;
     }
 };
