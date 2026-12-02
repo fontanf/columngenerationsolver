@@ -4,6 +4,8 @@
 
 #include "linear_programming_solver.hpp"
 
+#include <cmath>
+
 using namespace columngenerationsolver;
 
 namespace
@@ -187,12 +189,13 @@ struct ColumnGenerationAttemptInput
      * unreachable sentinel (+inf minimizing, -inf maximizing) for the very
      * first iteration, when there is no previous round to compare against.
      * Cutting planes only ever shrink the relaxation's feasible region, so
-     * this value can never get worse from one cutting-plane iteration to
-     * the next -- once the current attempt's relaxation, mid-convergence,
-     * already matches or beats it, further 'solve_pricing' calls this
-     * round would only spend time re-deriving a bound this round was
-     * already guaranteed to reach, before the next round's cut narrows
-     * things further anyway. Only meaningful for the optimality phase: the
+     * the optimal value of the master can never get better from one
+     * cutting-plane iteration to the next -- once the current attempt's
+     * relaxation, mid-convergence, gets back to it, it is optimal, and
+     * further 'solve_pricing' calls this round are useless. The cuts
+     * removed at the end of a round have slack at its relaxation solution,
+     * which is optimal, so their removal doesn't change this value. Only
+     * meaningful for the optimality phase: the
      * feasibility phase's LP value is a different, non-comparable
      * objective (see 'solve_feasibility').
      */
@@ -1348,20 +1351,21 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
                 end_column_pool_search - start_column_pool_search).count();
 
         // Cutting planes only ever shrink the relaxation's feasible region,
-        // so this attempt's optimality-phase value can never end up worse
-        // than the previous cutting-plane iteration's converged value (see
+        // so the optimal value of the master of this round can't be better
+        // than the previous cutting-plane iteration's optimal value (see
         // 'ColumnGenerationAttemptInput::
-        // previous_cutting_plane_relaxation_value'). Once this iteration's
-        // LP solve already matches or beats it -- even without a fresh
-        // pricing call -- there is nothing to gain from calling the
-        // (potentially expensive) pricing solver this round: the next
-        // cutting-plane round's tighter cut set will refine things further
-        // regardless.
+        // previous_cutting_plane_relaxation_value'), while the value of the
+        // LP over the current columns can't be better than the optimal
+        // value of the master. Once the value of the LP gets back to the
+        // previous value, it is therefore optimal for the master, and the
+        // pricing doesn't need to be called. A worse value doesn't prove
+        // anything: the pricing must be called.
         bool already_matches_previous_cutting_plane_round
             = !input.solve_feasibility
+            && std::isfinite(input.previous_cutting_plane_relaxation_value)
             && ((input.model.objective_sense == optimizationtools::ObjectiveDirection::Minimize)?
-                    input.output.relaxation_solution_value >= input.previous_cutting_plane_relaxation_value:
-                    input.output.relaxation_solution_value <= input.previous_cutting_plane_relaxation_value);
+                    input.output.relaxation_solution_value <= input.previous_cutting_plane_relaxation_value:
+                    input.output.relaxation_solution_value >= input.previous_cutting_plane_relaxation_value);
 
         bool call_pricing = new_columns.empty() && !already_matches_previous_cutting_plane_round;
 
