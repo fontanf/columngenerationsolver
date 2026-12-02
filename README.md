@@ -34,7 +34,11 @@ Features:
   * Static and self-adjusting Wentges smoothing
   * Static and automatic directional smoothing
 
-The column generation algorithm, its stabilization and the computation of its dual bound are described in [`doc/column_generation.md`](doc/column_generation.md).
+The algorithms are described in `doc/`:
+* [Column generation](doc/column_generation.md): the algorithm, its stabilization and the computation of its dual bound
+* [Greedy](doc/greedy.md)
+* [Limited discrepancy search](doc/limited_discrepancy_search.md)
+* [Branch-and-price](doc/branch_and_price.md)
 
 ## Examples
 

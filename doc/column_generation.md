@@ -2,7 +2,7 @@
 
 `--algorithm column-generation`, `columngenerationsolver::column_generation(model, parameters)` (`include/columngenerationsolver/algorithms/column_generation.hpp`, `src/algorithms/column_generation.cpp`).
 
-Solves the linear relaxation of the master problem of a Dantzig–Wolfe decomposition by column generation, and computes a dual bound. It is also the building block of the other algorithms of the package (`greedy`, `limited-discrepancy-search`, `branch-and-price`), which call it at each node with fixed columns and branching decisions.
+Solves the linear relaxation of the master problem of a Dantzig–Wolfe decomposition by column generation, and computes a dual bound. It is also the building block of the other algorithms of the package ([`greedy`](greedy.md), [`limited-discrepancy-search`](limited_discrepancy_search.md), [`branch-and-price`](branch_and_price.md)), which call it at each node with fixed columns and branching decisions.
 
 ## Model
 
