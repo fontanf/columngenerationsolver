@@ -196,6 +196,15 @@ const BranchAndPriceOutput columngenerationsolver::branch_and_price(
             // first.
             column_generation_parameters.objective_cutoff = objective_cutoff;
             if (node->parent == nullptr) {
+                column_generation_parameters.iteration_callback = [&algorithm_formatter](
+                        const ColumnGenerationOutput& cg_output)
+                {
+                    algorithm_formatter.print_column_generation_iteration(
+                            cg_output.number_of_column_generation_iterations,
+                            cg_output.number_of_columns_in_linear_subproblem,
+                            cg_output.relaxation_solution_value,
+                            cg_output.bound);
+                };
                 column_generation_parameters.phase_callback = [&algorithm_formatter](
                         bool solve_feasibility)
                 {
