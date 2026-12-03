@@ -234,6 +234,40 @@ struct BranchingCandidate
 };
 
 /**
+ * A branch of a node of the limited discrepancy search, defined by a
+ * 'PricingSolver' (see 'PricingSolver::limited_discrepancy_search_branches'):
+ * the columns it fixes, and the branching decisions it adds.
+ */
+struct LimitedDiscrepancySearchBranch
+{
+    /**
+     * Columns fixed in this branch, with their value.
+     *
+     * They don't need to be in the relaxation solution, nor to have been
+     * returned by the pricing solver: the 'PricingSolver' can build them when
+     * it defines the branch.
+     */
+    std::vector<std::pair<std::shared_ptr<const Column>, Value>> fixed_columns;
+
+    /**
+     * Branching decisions added in this branch.
+     *
+     * Like the ones of branch-and-price (see 'BranchingDecision'), they are
+     * only interpreted by the 'PricingSolver', which receives the ones of all
+     * the ancestors of a node in 'solve_pricing' and 'infeasible_columns'.
+     */
+    std::vector<std::shared_ptr<const BranchingDecision>> branching_decisions;
+
+    /**
+     * Secondary discrepancy of the branch, added to the one of its parent: it
+     * orders the nodes of the same discrepancy once the discrepancy exceeds
+     * 1 (like the distance between the fixed and the fractional value of a
+     * column in the default branching). Lower is explored first.
+     */
+    Value discrepancy_2 = 0.0;
+};
+
+/**
  * Interface for the pricing problem solver.
  */
 class PricingSolver
@@ -424,6 +458,34 @@ public:
     virtual bool has_pricing_bound() const
     {
         return false;
+    }
+
+    /**
+     * Branches of a node of the limited discrepancy search.
+     *
+     * Called with the relaxation solution of a node, its fixed columns and the
+     * branching decisions of its ancestors. The branches are returned in the
+     * order in which they should be explored: the k-th branch (starting from
+     * 0) gets the discrepancy of the node plus k.
+     *
+     * Return an empty vector to use the default branching, which fixes a
+     * fractional column of the relaxation solution to a rounded value. The
+     * default implementation always does.
+     *
+     * Useful when fixing a single column isn't the right decision, for
+     * example when several columns represent the same object with different
+     * multiplicities: the branches can fix new columns and add branching
+     * decisions.
+     */
+    virtual std::vector<LimitedDiscrepancySearchBranch> limited_discrepancy_search_branches(
+            const Solution& relaxation_solution,
+            const std::vector<std::pair<std::shared_ptr<const Column>, Value>>& fixed_columns,
+            const std::vector<std::shared_ptr<const BranchingDecision>>& branching_decisions)
+    {
+        (void)relaxation_solution;
+        (void)fixed_columns;
+        (void)branching_decisions;
+        return {};
     }
 
     /**
