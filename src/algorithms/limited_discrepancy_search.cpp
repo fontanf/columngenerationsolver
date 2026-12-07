@@ -30,8 +30,18 @@ struct LimitedDiscrepancySearchNode
 
     bool skip_relaxation = false;
 
-    /** Column branched on at this node. */
+    /**
+     * Column branched on at this node, with the default branching; 'nullptr'
+     * for the root and for the nodes of a branch defined by the
+     * 'PricingSolver' (see 'branch').
+     */
     std::shared_ptr<const Column> column = nullptr;
+
+    /**
+     * Branch of this node, if it was defined by the 'PricingSolver' (see
+     * 'PricingSolver::limited_discrepancy_search_branches').
+     */
+    std::shared_ptr<const LimitedDiscrepancySearchBranch> branch = nullptr;
 
     /** Value on which the column is branched on. */
     Value value;
@@ -101,6 +111,26 @@ const LimitedDiscrepancySearchOutput columngenerationsolver::limited_discrepancy
     std::shared_ptr<LimitedDiscrepancySearchNode> node_prev = nullptr;
     ColumnMap fixed_columns;
     std::unordered_set<std::shared_ptr<const Column>> tabu;
+    std::vector<std::shared_ptr<const BranchingDecision>> branching_decisions;
+
+    // Apply the decisions of a node: the column it fixes with the default
+    // branching, or the branch defined by the 'PricingSolver'.
+    auto apply_node = [&fixed_columns, &tabu, &branching_decisions](
+            const LimitedDiscrepancySearchNode& node_tmp)
+    {
+        if (node_tmp.column != nullptr) {
+            fixed_columns.max_column_value(node_tmp.column, node_tmp.value);
+            if (node_tmp.tabu)
+                tabu.insert(node_tmp.column);
+        }
+        if (node_tmp.branch != nullptr) {
+            for (const auto& p: node_tmp.branch->fixed_columns)
+                fixed_columns.max_column_value(p.first, p.second);
+            for (const auto& branching_decision: node_tmp.branch->branching_decisions)
+                branching_decisions.push_back(branching_decision);
+        }
+    };
+
     while (!nodes.empty()) {
         //std::cout << "nodes.size() " << nodes.size() << std::endl;
 
@@ -133,18 +163,15 @@ const LimitedDiscrepancySearchOutput columngenerationsolver::limited_discrepancy
         // Compute fixed_columns and tabu.
         if (node->parent != nullptr
                 && node_prev == node->parent) {
-            fixed_columns.max_column_value(node->column, node->value);
-            if (node->tabu)
-                tabu.insert(node->column);
+            apply_node(*node);
         } else {
             fixed_columns = ColumnMap();
             tabu.clear();
+            branching_decisions.clear();
             for (auto node_tmp = node;
                     node_tmp->parent != NULL;
                     node_tmp = node_tmp->parent) {
-                fixed_columns.max_column_value(node_tmp->column, node_tmp->value);
-                if (node_tmp->tabu)
-                    tabu.insert(node_tmp->column);
+                apply_node(*node_tmp);
             }
         }
 
@@ -235,6 +262,7 @@ const LimitedDiscrepancySearchOutput columngenerationsolver::limited_discrepancy
                 node->parent->cuts;
             column_generation_parameters.fixed_columns = fixed_columns.columns();
             column_generation_parameters.tabu = tabu;
+            column_generation_parameters.branching_decisions = branching_decisions;
 
             // Objective cutoff of the node: the cutoff given by the caller,
             // or the value of the best solution found by the search if it is
@@ -396,6 +424,31 @@ const LimitedDiscrepancySearchOutput columngenerationsolver::limited_discrepancy
         //for (auto p: fixed_columns.columns())
         //    std::cout << " " << *(p.first) << " " << p.second << ";";
         //std::cout << std::endl;
+
+        // Branches defined by the 'PricingSolver', if any.
+        {
+            std::vector<LimitedDiscrepancySearchBranch> branches
+                = model.pricing_solver->limited_discrepancy_search_branches(
+                        *node->relaxation_solution,
+                        fixed_columns.columns(),
+                        branching_decisions);
+            if (!branches.empty()) {
+                for (Counter branch_pos = 0;
+                        branch_pos < (Counter)branches.size();
+                        ++branch_pos) {
+                    auto child = std::make_shared<LimitedDiscrepancySearchNode>();
+                    child->parent = node;
+                    child->branch = std::make_shared<const LimitedDiscrepancySearchBranch>(
+                            std::move(branches[branch_pos]));
+                    child->skip_relaxation = false;
+                    child->discrepancy = node->discrepancy + branch_pos;
+                    child->discrepancy_2 = node->discrepancy_2 + child->branch->discrepancy_2;
+                    child->depth = node->depth + 1;
+                    nodes.insert(child);
+                }
+                continue;
+            }
+        }
 
         // Compute next column to branch on.
         std::shared_ptr<const Column> column_best = nullptr;
