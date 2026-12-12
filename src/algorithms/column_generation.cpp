@@ -174,6 +174,15 @@ struct ColumnGenerationAttemptInput
     Counter cutting_plane_iteration;
 
     /**
+     * If 'true', 'solve_pricing' is called with 'PricingSolver::
+     * PricingType::Intensified' each time 'PricingType::Primal' pricing has
+     * converged, in the feasibility phase only if dummy columns remain (see
+     * 'run_column_generation_attempt'). It is also called right before a
+     * 'PricingType::Dual' call otherwise.
+     */
+    bool intensified_pricing;
+
+    /**
      * Budget, shared across every phase and cutting-plane round of the
      * whole 'column_generation()' call (not just this one attempt), of how
      * many more times 'solve_pricing' may still be called with
@@ -1889,9 +1898,52 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
     bool eligible_for_dual_pricing = (input.solve_feasibility)?
         has_dummy_column:
         cutoff_reached(input.model, input.parameters, input.output.relaxation_solution_value);
-    if (eligible_for_dual_pricing
-            && input.model.pricing_solver->has_pricing_bound()
-            && input.number_of_dual_pricing_calls < 2) {
+    bool dual_pricing = eligible_for_dual_pricing
+        && input.model.pricing_solver->has_pricing_bound()
+        && input.number_of_dual_pricing_calls < 2;
+
+    // Before concluding ('input.intensified_pricing'), and before a
+    // 'PricingType::Dual' call, try the 'PricingType::Intensified' pricing
+    // (see 'PricingSolver::solve_pricing'). If it finds a new column, fold
+    // it in and go around again with 'PricingType::Primal' pricing. Before
+    // concluding, in the feasibility phase, only if dummy columns remain:
+    // otherwise, the optimality phase follows and calls it at its own
+    // convergence.
+    bool intensified_pricing_before_concluding = input.intensified_pricing
+        && (!input.solve_feasibility || has_dummy_column);
+    if ((intensified_pricing_before_concluding || dual_pricing)
+            && input.model.pricing_solver->has_intensified_pricing()
+            && !input.parameters.timer.needs_to_end()) {
+        auto start_pricing = std::chrono::high_resolution_clock::now();
+        auto pricing_output = input.model.pricing_solver->solve_pricing(
+                input.solve_feasibility,
+                input.parameters.fixed_columns,
+                input.parameters.branching_decisions,
+                input.parameters.tabu,
+                duals_out,
+                cut_duals,
+                PricingSolver::PricingType::Intensified,
+                no_overcost_goal(input.model));
+        auto end_pricing = std::chrono::high_resolution_clock::now();
+        double intensified_pricing_time = std::chrono::duration_cast<std::chrono::duration<double>>(
+                end_pricing - start_pricing).count();
+        input.output.time_pricing += intensified_pricing_time;
+        input.output.time_intensified_pricing += intensified_pricing_time;
+        input.output.number_of_pricings++;
+        input.output.number_of_intensified_pricings++;
+        for (const auto& column: pricing_output.columns)
+            input.model.check_generated_column(column);
+        apply_overcost(pricing_output.overcost, duals_out, cut_duals);
+
+        std::vector<std::shared_ptr<const Column>> intensified_new_columns
+            = filter_new_columns(pricing_output.columns);
+        if (!intensified_new_columns.empty()) {
+            add_columns_to_solver(intensified_new_columns);
+            continue;
+        }
+    }
+
+    if (dual_pricing) {
         ++input.number_of_dual_pricing_calls;
 
         // The 'overcost' from which 'apply_overcost' below cuts the node:
@@ -2174,6 +2226,10 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
     // cut set and re-optimized. The loop stops when no more violated cuts
     // are found, cutting planes are disabled, or the cutting-plane
     // iteration limit is reached.
+    // Whether the current round is a last round with 'PricingSolver::
+    // PricingType::Intensified' pricing (see
+    // 'last_round_with_intensified_pricing' below).
+    bool intensified_round = false;
     for (Counter cutting_plane_iteration = 0; ; ++cutting_plane_iteration) {
 
         // Whether the optimality phase of this round may skip pricing (see
@@ -2249,6 +2305,7 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
                     initial_columns,
                     solve_feasibility,
                     cutting_plane_iteration,
+                    intensified_round,
                     number_of_dual_pricing_calls,
                     previous_cutting_plane_relaxation_value,
                     column_pool,
@@ -2335,8 +2392,26 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
         bool try_cutting_planes = (parameters.cutting_planes != Activation::Never)
             && (parameters.maximum_number_of_cutting_plane_iterations == -1
                     || cutting_plane_iteration < parameters.maximum_number_of_cutting_plane_iterations);
-        if (!try_cutting_planes && output.relaxation_solution_is_feasible)
+
+        // Whether, if no new cut is activated this round, a last round
+        // follows with the same set of cuts and 'PricingSolver::PricingType::
+        // Intensified' pricing once 'PricingType::Primal' pricing has
+        // converged. If it finds columns, the relaxation changes, and new
+        // cuts may be violated: the loop goes on as usual. It replaces the
+        // last round with pricing (see 'last_round_with_pricing'), which it
+        // includes.
+        bool last_round_with_intensified_pricing = !intensified_round
+            && model.pricing_solver->has_intensified_pricing()
+            && !parameters.timer.needs_to_end();
+
+        if (!try_cutting_planes && output.relaxation_solution_is_feasible) {
+            if (last_round_with_intensified_pricing) {
+                intensified_round = true;
+                previous_cutting_plane_relaxation_value = no_previous_cutting_plane_relaxation_value;
+                continue;
+            }
             break;
+        }
 
         std::vector<std::shared_ptr<const Cut>> new_cuts;
 
@@ -2450,6 +2525,8 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
                 && output.relaxation_solution_is_feasible
                 && !parameters.timer.needs_to_end();
         }
+        last_round_with_intensified_pricing = last_round_with_intensified_pricing
+            && new_cuts.empty();
 
         // The removal pass below is skipped before a last round with pricing:
         // the loop doesn't end, so the cuts are only removed under the
@@ -2457,7 +2534,9 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
         // converge the relaxation with the same set of cuts. Removing cuts
         // there without progress of the relaxation could let them be violated
         // again after pricing, added back, and removed again indefinitely.
-        if (try_cutting_planes && !last_round_with_pricing) {
+        if (try_cutting_planes
+                && !last_round_with_pricing
+                && !last_round_with_intensified_pricing) {
 
             // Remove cuts that are no longer active: their value at the
             // current relaxation solution has slack on both sides, more than
@@ -2565,7 +2644,14 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
             solver_cuts = std::move(still_solver_cuts);
         }
 
-        if (last_round_with_pricing) {
+        if (last_round_with_intensified_pricing) {
+            // Run a last round with 'PricingSolver::PricingType::Intensified'
+            // pricing, with the same set of cuts (see
+            // 'last_round_with_intensified_pricing').
+            intensified_round = true;
+            previous_cutting_plane_relaxation_value = no_previous_cutting_plane_relaxation_value;
+            continue;
+        } else if (last_round_with_pricing) {
             // Run a last round with pricing, with the same set of cuts (see
             // 'last_round_with_pricing'). If its relaxation violates new
             // cuts, the loop goes on as usual.
@@ -2593,6 +2679,7 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
             for (const std::shared_ptr<const Cut>& cut: new_cuts)
                 solver_cuts.push_back({cut, new_cut_baseline_value});
             output.number_of_cutting_plane_iterations++;
+            intensified_round = false;
         }
 
         // Rebuild the master LP from scratch next round (with the enlarged cut

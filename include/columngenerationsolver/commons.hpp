@@ -343,6 +343,11 @@ public:
     {
         /** Cheap, primal-oriented: called every column generation iteration. */
         Primal,
+        /**
+         * Primal-oriented, with more effort: called once 'Primal' pricing has
+         * converged, before concluding (see 'solve_pricing').
+         */
+        Intensified,
         /** Expensive, dual-oriented: called at most twice per call, only to prove a bound. */
         Dual,
     };
@@ -374,6 +379,13 @@ public:
      *   to justify calling it at all -- e.g. an exact algorithm kept in
      *   reserve behind a cheaper 'Primal' heuristic. Never called unless
      *   'has_pricing_bound' returns 'true'.
+     * - 'Intensified': called by 'column_generation' once 'Primal' pricing
+     *   alone has converged, when the separation finds no cut (or cutting
+     *   planes are disabled), and right before a 'Dual' call. A heuristic
+     *   search with more effort than 'Primal', e.g. one which doesn't
+     *   reuse the data of the previous calls. If it finds columns, the
+     *   column generation goes on with 'Primal' pricing. Never called unless
+     *   'has_intensified_pricing' returns 'true'.
      *
      * 'fixed_columns', 'branching_decisions' and 'tabu' are given on every
      * call rather than once via a separate setup step: within one column
@@ -422,6 +434,17 @@ public:
      * 'solve_pricing' either -- it simply never sees it.
      */
     virtual bool has_pricing_bound() const
+    {
+        return false;
+    }
+
+    /**
+     * Whether this 'PricingSolver' has a 'solve_pricing' implementation for
+     * 'PricingType::Intensified' which differs from 'PricingType::Primal' --
+     * see 'solve_pricing'. Default 'false': 'column_generation' then never
+     * calls 'solve_pricing' with 'PricingType::Intensified'.
+     */
+    virtual bool has_intensified_pricing() const
     {
         return false;
     }
@@ -1214,6 +1237,15 @@ struct Output: optimizationtools::Output
     double time_dual_pricing = 0.0;
 
     /**
+     * Portion of 'time_pricing' spent in 'PricingSolver::PricingType::
+     * Intensified' calls -- included in, not additional to, 'time_pricing'.
+     */
+    double time_intensified_pricing = 0.0;
+
+    /** Number of 'PricingSolver::PricingType::Intensified' pricing calls. */
+    Counter number_of_intensified_pricings = 0;
+
+    /**
      * Time spent scanning 'Parameters::column_pool' for a column of
      * negative reduced cost, before ever calling the pricing solver (see
      * "Search for new columns from the column pool" in
@@ -1380,6 +1412,8 @@ struct Output: optimizationtools::Output
             {"ColumnGenerationTime", time_column_generation},
             {"PricingTime", time_pricing},
             {"DualPricingTime", time_dual_pricing},
+            {"IntensifiedPricingTime", time_intensified_pricing},
+            {"NumberOfIntensifiedPricings", number_of_intensified_pricings},
             {"ColumnPoolSearchTime", time_column_pool_search},
             {"SeparationTime", time_separation},
             {"LpTime", time_lpsolve},
@@ -1404,6 +1438,8 @@ struct Output: optimizationtools::Output
             << std::setw(width) << std::left << "Column generation time: " << time_column_generation << std::endl
             << std::setw(width) << std::left << "Pricing time: " << time_pricing << std::endl
             << std::setw(width) << std::left << "Dual pricing time: " << time_dual_pricing << std::endl
+            << std::setw(width) << std::left << "Intensified pricing time: " << time_intensified_pricing << std::endl
+            << std::setw(width) << std::left << "Number of intensified pricings: " << number_of_intensified_pricings << std::endl
             << std::setw(width) << std::left << "Column pool search time: " << time_column_pool_search << std::endl
             << std::setw(width) << std::left << "Separation time: " << time_separation << std::endl
             << std::setw(width) << std::left << "Linear programming time: " << time_lpsolve << std::endl
