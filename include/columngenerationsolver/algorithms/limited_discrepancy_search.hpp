@@ -50,6 +50,24 @@ struct LimitedDiscrepancySearchParameters: Parameters
      */
     Value objective_cutoff = std::numeric_limits<Value>::infinity();
 
+    /**
+     * Maximum number of cutting-plane iterations of the column generation of
+     * the root node; if negative, the one of 'column_generation_parameters'.
+     */
+    Counter maximum_number_of_root_cutting_plane_iterations = -1;
+
+    /**
+     * Maximum number of cutting-plane iterations of the column generation of
+     * the other nodes; if negative, the one of 'column_generation_parameters'.
+     *
+     * The bound is the one of the root node. The other nodes start from the
+     * cuts of their parent: a few cutting-plane iterations keep their
+     * relaxation close to the one with all the cuts, which guides the search,
+     * while more iterations mostly make their column generation, and their
+     * pricing, more expensive.
+     */
+    Counter maximum_number_of_node_cutting_plane_iterations = -1;
+
     /** Parameters for the column generation sub-problem. */
     ColumnGenerationParameters column_generation_parameters;
 
@@ -67,6 +85,8 @@ struct LimitedDiscrepancySearchParameters: Parameters
             << std::setw(width) << std::left << "Continue until feasible: " << continue_until_feasible << std::endl
             << std::setw(width) << std::left << "Bound: " << bound << std::endl
             << std::setw(width) << std::left << "Objective cutoff: " << objective_cutoff << std::endl
+            << std::setw(width) << std::left << "Max. # root cutting-plane iterations: " << maximum_number_of_root_cutting_plane_iterations << std::endl
+            << std::setw(width) << std::left << "Max. # node cutting-plane iterations: " << maximum_number_of_node_cutting_plane_iterations << std::endl
             ;
     }
 
@@ -80,6 +100,8 @@ struct LimitedDiscrepancySearchParameters: Parameters
                 {"ContinueUntilFeasible", continue_until_feasible},
                 {"Bound", bound},
                 {"ObjectiveCutoff", objective_cutoff},
+                {"MaximumNumberOfRootCuttingPlaneIterations", maximum_number_of_root_cutting_plane_iterations},
+                {"MaximumNumberOfNodeCuttingPlaneIterations", maximum_number_of_node_cutting_plane_iterations},
                 });
         return json;
     }

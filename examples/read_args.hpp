@@ -34,6 +34,8 @@ inline boost::program_options::options_description setup_args()
         ("rounding-heuristic", boost::program_options::value<Activation>(), "set rounding heuristic (never, initial, always)")
         ("discrepancy-limit", boost::program_options::value<int>(), "set discrepancy limit")
         ("automatic-stop-factor", boost::program_options::value<double>(), "set automatic stop factor")
+        ("maximum-number-of-root-cutting-plane-iterations", boost::program_options::value<Counter>(), "set the maximum number of cutting-plane iterations at the root node (limited discrepancy search)")
+        ("maximum-number-of-node-cutting-plane-iterations", boost::program_options::value<Counter>(), "set the maximum number of cutting-plane iterations at the other nodes (limited discrepancy search)")
         ("maximum-number-of-branching-candidates", boost::program_options::value<Counter>(), "set the maximum number of branching candidates strong-branch evaluated per node (branch-and-price)")
         ("strong-branching-maximum-number-of-iterations", boost::program_options::value<Counter>(), "set the maximum number of column generation iterations used while strong-branch evaluating a candidate (branch-and-price)")
         ;
@@ -174,6 +176,10 @@ inline const Output run_limited_discrepancy_search(
         parameters.discrepancy_limit = vm["discrepancy-limit"].as<int>();
     if (vm.count("automatic-stop-factor"))
         parameters.automatic_stop_factor = vm["automatic-stop-factor"].as<double>();
+    if (vm.count("maximum-number-of-root-cutting-plane-iterations"))
+        parameters.maximum_number_of_root_cutting_plane_iterations = vm["maximum-number-of-root-cutting-plane-iterations"].as<Counter>();
+    if (vm.count("maximum-number-of-node-cutting-plane-iterations"))
+        parameters.maximum_number_of_node_cutting_plane_iterations = vm["maximum-number-of-node-cutting-plane-iterations"].as<Counter>();
     const Output output = limited_discrepancy_search(model, parameters);
 #if XPRESS_FOUND
     if (parameters.column_generation_parameters.solver_name

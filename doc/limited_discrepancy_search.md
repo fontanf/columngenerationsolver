@@ -61,6 +61,8 @@ The bound is the one of the root node's column generation. `root_relaxation_solu
 | `continue_until_feasible` | false | Ignore `discrepancy_limit` until a solution is found |
 | `bound` | false | Prune the nodes which can't improve the best solution found by the search |
 | `objective_cutoff` | $+\infty$ (none) | Prune the nodes which can't contain a solution strictly better than this value |
+| `maximum_number_of_root_cutting_plane_iterations` | -1 | Maximum number of cutting-plane iterations of the column generation of the root node; if negative, the one of `column_generation_parameters` |
+| `maximum_number_of_node_cutting_plane_iterations` | -1 | Maximum number of cutting-plane iterations of the column generation of the other nodes; if negative, the one of `column_generation_parameters`. The bound is the one of the root node, and the other nodes start from the cuts of their parent: a few cutting-plane iterations keep their relaxation close to the one with all the cuts, which guides the search, while more iterations mostly make each node more expensive |
 | `column_generation_parameters` | | Parameters of the column generation of each node |
 | `column_pool`, `initial_columns`, `initial_cuts` | empty | Known columns, warm start of the root node |
 | `internal_diving`, `rounding_heuristic`, `cutting_planes` | Never | `Never`, `Initial` (root node only), or `Always` (every node) |
