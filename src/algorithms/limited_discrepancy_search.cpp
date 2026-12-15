@@ -184,6 +184,13 @@ const LimitedDiscrepancySearchOutput columngenerationsolver::limited_discrepancy
                     parameters.cutting_planes, node->depth == 0);
             column_generation_parameters.rounding_heuristic = node_activation(
                     parameters.rounding_heuristic, node->depth == 0);
+            Counter maximum_number_of_cutting_plane_iterations = (node->depth == 0)?
+                parameters.maximum_number_of_root_cutting_plane_iterations:
+                parameters.maximum_number_of_node_cutting_plane_iterations;
+            if (maximum_number_of_cutting_plane_iterations >= 0) {
+                column_generation_parameters.maximum_number_of_cutting_plane_iterations
+                    = maximum_number_of_cutting_plane_iterations;
+            }
             column_generation_parameters.new_solution_callback = [&algorithm_formatter](
                     const Output& cg_output)
             {
