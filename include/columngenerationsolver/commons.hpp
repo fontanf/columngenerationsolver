@@ -548,8 +548,13 @@ public:
         Value reduced_cost = (solve_feasibility)? 0: column.objective_coefficient;
         for (const LinearTerm& element: column.elements)
             reduced_cost -= duals[element.row] * element.coefficient;
-        for (const auto& p: cut_duals)
+        for (const auto& p: cut_duals) {
+            // A cut with a zero dual, for example a slack cut, doesn't
+            // change the reduced cost: don't compute its coefficient.
+            if (p.second == 0.0)
+                continue;
             reduced_cost -= p.second * coefficient(*p.first, column);
+        }
         return reduced_cost;
     }
 
