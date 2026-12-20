@@ -148,10 +148,7 @@ struct ColumnGenerationAttemptInput
     RowIdx new_number_of_rows;
     const std::vector<Value>& new_row_lower_bounds;
     const std::vector<Value>& new_row_upper_bounds;
-    // Paired with the relaxation value at the point each cut joined this
-    // vector (see 'column_generation()''s own 'solver_cuts' for how that's
-    // used to decide when a cut is stale enough to remove).
-    const std::vector<std::pair<std::shared_ptr<const Cut>, Value>>& solver_cuts;
+    const std::vector<std::shared_ptr<const Cut>>& solver_cuts;
     const std::vector<Value>& new_cut_lower_bounds;
     const std::vector<Value>& new_cut_upper_bounds;
     const std::vector<std::shared_ptr<const Column>>& initial_columns;
@@ -210,9 +207,7 @@ struct ColumnGenerationAttemptInput
      * the optimal value of the master can never get better from one
      * cutting-plane iteration to the next -- once the current attempt's
      * relaxation, mid-convergence, gets back to it, it is optimal, and
-     * further 'solve_pricing' calls this round are useless. The cuts
-     * removed at the end of a round have slack at its relaxation solution,
-     * which is optimal, so their removal doesn't change this value. Only
+     * further 'solve_pricing' calls this round are useless. Only
      * meaningful for the optimality phase: the
      * feasibility phase's LP value is a different, non-comparable
      * objective (see 'solve_feasibility').
@@ -638,7 +633,7 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
             std::vector<Value>& rc)
     {
         for (CutIdx cut_pos = 0; cut_pos < (CutIdx)input.solver_cuts.size(); ++cut_pos) {
-            Value coef = input.model.pricing_solver->coefficient(*input.solver_cuts[cut_pos].first, column);
+            Value coef = input.model.pricing_solver->coefficient(*input.solver_cuts[cut_pos], column);
             if (coef != 0.0) {
                 ri.push_back(input.new_number_of_rows + cut_pos);
                 rc.push_back(coef);
@@ -1008,8 +1003,8 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
     // separately track 'input.solver_cuts' just to correlate the two.
     std::vector<std::pair<std::shared_ptr<const Cut>, Value>> cut_duals;
     cut_duals.reserve(input.solver_cuts.size());
-    for (const auto& p: input.solver_cuts)
-        cut_duals.push_back({p.first, 0.0});
+    for (const std::shared_ptr<const Cut>& cut: input.solver_cuts)
+        cut_duals.push_back({cut, 0.0});
     double alpha = input.parameters.static_wentges_smoothing_parameter;
 
     RoundingHeuristicInput rounding_heuristic_input{
@@ -2202,34 +2197,35 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
         column_pool.insert(column);
     }
 
-    // Active cuts, each paired with the relaxation's objective value at the
-    // point it joined -- a cut from 'parameters.initial_cuts' (inherited
-    // from a parent node, not "added" this call at all) gets a sense-aware
-    // sentinel that's trivially already exceeded, matching how such a cut
-    // could always be removed on first sight of slack before this scheme
-    // existed. Grows (with a genuine baseline this time) as cutting-plane
-    // rounds find violated cuts below, and is how the removal pass further
-    // down decides a cut is stale enough to drop: see there.
-    std::vector<std::pair<std::shared_ptr<const Cut>, Value>> solver_cuts;
-    for (const std::shared_ptr<const Cut>& cut: parameters.initial_cuts) {
-        solver_cuts.push_back({
-                cut,
-                (model.objective_sense == optimizationtools::ObjectiveDirection::Minimize)?
-                -std::numeric_limits<Value>::infinity():
-                std::numeric_limits<Value>::infinity()});
-    }
+    // Active cuts. Grows as cutting-plane rounds find violated cuts below.
+    // Cuts are only removed at the end of the call (see
+    // 'remove_inactive_cuts').
+    std::vector<std::shared_ptr<const Cut>> solver_cuts = parameters.initial_cuts;
 
-    // 'ColumnGenerationOutput::cuts' is a plain cut list (no caller needs
-    // to see the internal per-cut removal bookkeeping) -- this is how
-    // 'solver_cuts' gets projected down to it, at every point this
-    // function can return.
-    auto extract_cuts = [](const std::vector<std::pair<std::shared_ptr<const Cut>, Value>>& cuts)
+    // Returns the active cuts without the ones which are no longer active at
+    // the final relaxation solution: their value has slack on both sides,
+    // more than their own 'feasibility_tolerance', relative to their bounds
+    // (the same check 'Row::feasibility_tolerance' does for rows). Checking
+    // the value rather than the dual avoids a false "inactive" reading under
+    // LP degeneracy, where a constraint can be at its bound yet have a zero
+    // dual. Removing them doesn't change the relaxation value: the final
+    // relaxation solution stays optimal without them. Cuts are only removed
+    // at the end of the call: removing them at each round could make the
+    // same cuts be violated again, re-added and removed again, and each
+    // removal forces the master LP to be solved again. A caller feeding
+    // 'output.cuts' into a follow-up call then doesn't reinstate them.
+    auto remove_inactive_cuts = [&model, &solver_cuts, &output]()
     {
-        std::vector<std::shared_ptr<const Cut>> result;
-        result.reserve(cuts.size());
-        for (const auto& p: cuts)
-            result.push_back(p.first);
-        return result;
+        std::vector<std::shared_ptr<const Cut>> active_cuts;
+        for (const std::shared_ptr<const Cut>& cut: solver_cuts) {
+            Value value = cut_value(model, *cut, output.relaxation_solution);
+            bool has_slack_below = (value > cut->lower_bound + cut->feasibility_tolerance);
+            bool has_slack_above = (value < cut->upper_bound - cut->feasibility_tolerance);
+            if (has_slack_below && has_slack_above)
+                continue;
+            active_cuts.push_back(cut);
+        }
+        return active_cuts;
     };
 
     // Cuts the most recent 'separate_cuts' call confirmed violated but
@@ -2306,9 +2302,9 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
         for (CutIdx cut_pos = 0; cut_pos < (CutIdx)solver_cuts.size(); ++cut_pos) {
             Value cut_fixed_value = 0.0;
             for (const auto& p: parameters.fixed_columns)
-                cut_fixed_value += p.second * model.pricing_solver->coefficient(*solver_cuts[cut_pos].first, *p.first);
-            new_cut_lower_bounds[cut_pos] = solver_cuts[cut_pos].first->lower_bound - cut_fixed_value;
-            new_cut_upper_bounds[cut_pos] = solver_cuts[cut_pos].first->upper_bound - cut_fixed_value;
+                cut_fixed_value += p.second * model.pricing_solver->coefficient(*solver_cuts[cut_pos], *p.first);
+            new_cut_lower_bounds[cut_pos] = solver_cuts[cut_pos]->lower_bound - cut_fixed_value;
+            new_cut_upper_bounds[cut_pos] = solver_cuts[cut_pos]->upper_bound - cut_fixed_value;
         }
 
         // Appends the coefficients of 'column' in the active cuts to 'ri'/'rc',
@@ -2319,7 +2315,7 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
                 std::vector<Value>& rc)
         {
             for (CutIdx cut_pos = 0; cut_pos < (CutIdx)solver_cuts.size(); ++cut_pos) {
-                Value coef = model.pricing_solver->coefficient(*solver_cuts[cut_pos].first, column);
+                Value coef = model.pricing_solver->coefficient(*solver_cuts[cut_pos], column);
                 if (coef != 0.0) {
                     ri.push_back(new_number_of_rows + cut_pos);
                     rc.push_back(coef);
@@ -2367,7 +2363,7 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
                 = run_column_generation_attempt(attempt_input);
 
             if (attempt_result.stop_now) {
-                output.cuts = extract_cuts(solver_cuts);
+                output.cuts = remove_inactive_cuts();
                 algorithm_formatter.end();
                 return output;
             }
@@ -2509,9 +2505,8 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
             // Look for a still-violated cut among 'pending_separated_cuts'
             // (the last 'separate_cuts' call's own leftovers) before ever
             // calling the (potentially expensive) separation routine
-            // again -- a cut that isn't needed yet but was violated a
-            // round or two ago (see the removal pass below) is often
-            // needed again very soon, at no cost beyond evaluating it
+            // again -- a cut that wasn't activated a round or two ago is
+            // often needed very soon, at no cost beyond evaluating it
             // against the current relaxation. The cuts are selected like
             // freshly separated cuts below ('select_cuts'): a single
             // non-robust cut, since adding every violated one at once would
@@ -2522,12 +2517,9 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
             {
                 std::vector<std::pair<std::shared_ptr<const Cut>, Value>> violated_cuts;
                 for (const std::shared_ptr<const Cut>& cut: pending_separated_cuts) {
-                    bool already_active = std::any_of(
-                            solver_cuts.begin(), solver_cuts.end(),
-                            [&cut](const std::pair<std::shared_ptr<const Cut>, Value>& p)
-                            {
-                                return p.first == cut;
-                            });
+                    bool already_active = std::find(
+                            solver_cuts.begin(), solver_cuts.end(), cut)
+                        != solver_cuts.end();
                     if (already_active)
                         continue;
                     if (!cut_is_violated(model, *cut, output.relaxation_solution))
@@ -2580,122 +2572,6 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
         last_round_with_intensified_pricing = last_round_with_intensified_pricing
             && new_cuts.empty();
 
-        // The removal pass below is skipped before a last round with pricing:
-        // the loop doesn't end, so the cuts are only removed under the
-        // conditions of the intermediate rounds, and the last round must
-        // converge the relaxation with the same set of cuts. Removing cuts
-        // there without progress of the relaxation could let them be violated
-        // again after pricing, added back, and removed again indefinitely.
-        if (try_cutting_planes
-                && !last_round_with_pricing
-                && !last_round_with_intensified_pricing) {
-
-            // Remove cuts that are no longer active: their value at the
-            // current relaxation solution has slack on both sides, more than
-            // their own 'feasibility_tolerance', relative to their bounds (the
-            // same check 'Row::feasibility_tolerance' does for rows). Checking
-            // the value rather than the dual avoids a false "inactive" reading
-            // under LP degeneracy — common in exactly the set-partitioning-
-            // style formulations this framework targets — where a constraint
-            // can be geometrically at its bound yet still be reported with a
-            // zero dual, because multiple dual solutions can correspond to the
-            // same primal optimum. Non-robust cuts especially can make pricing
-            // significantly harder, so don't keep paying for ones that aren't
-            // helping. Applies just as well to an inconclusive (partial)
-            // relaxation as to a genuinely feasible one: a cut's value against
-            // the real columns used so far is well-defined and meaningful
-            // regardless of whether every row is already fully satisfied by
-            // them.
-            //
-            // On top of that, a cut is only actually dropped once the
-            // relaxation has moved on by more than 0.01% (sense-aware,
-            // relative to the magnitude of the value recorded when it joined
-            // 'solver_cuts', with an absolute 'FFOT_TOL' floor so a
-            // near-zero baseline doesn't collapse the threshold to
-            // nothing) -- otherwise a cut that's merely momentarily slack,
-            // with nothing else having genuinely changed since it was
-            // added, would get removed only to need re-deriving again
-            // almost immediately, for no real gain. This also prevents the
-            // remove/rebuild/re-add/rebuild/remove cycling a purely
-            // slack-based check alone would risk (in a degenerate master,
-            // two cuts alternately added and removed at the same value),
-            // without having to separately recognize a cut across being
-            // removed and later re-added, possibly as a different 'Cut'
-            // instance for the same constraint (see 'separate_cuts'): the
-            // removed cuts are slack at the converged relaxation solution,
-            // which therefore remains optimal without them, so the
-            // relaxation value never decreases from a round to the next,
-            // and a cut can only be removed again after it has increased
-            // by the threshold, a bounded number of times. Any positive
-            // threshold is thus enough; a large one keeps slack cuts in
-            // the master, which can make it much slower (1% kept every cut
-            // of the roots of the branch-and-price of
-            // parallelschedulingsolver, up to 550 dense cuts).
-            //
-            // A cut inherited via
-            // 'parameters.initial_cuts' (not "added" this call at all) has
-            // no such baseline -- its sense-aware sentinel (see where
-            // 'solver_cuts' is built) always counts as "moved on enough",
-            // matching how a cut could always be removed on first sight of
-            // slack before this scheme existed.
-            //
-            // That gate only guards against cycling that could still
-            // cost something later *this* call -- it's dropped entirely
-            // once 'new_cuts' is empty here, since by construction that
-            // only happens after a genuine 'separate_cuts' call (not just
-            // the cheap 'pending_separated_cuts' check above) has just
-            // confirmed nothing is violated at this exact relaxation: the
-            // loop is ending this round regardless (see the break below),
-            // so there is no future re-derivation cost left to protect a
-            // slack cut's baseline against -- may as well hand back the
-            // leanest possible 'output.cuts' to whoever called this. Never
-            // worsens the relaxation value either way: dropping a cut with
-            // genuine slack at the optimum can only loosen constraints the
-            // solution wasn't using, not change what was achievable.
-            //
-            // 'output.cuts' (see 'ColumnGenerationOutput::cuts') mirrors
-            // 'solver_cuts' by the time this call returns, so a cut dropped
-            // here — whether it came in via 'parameters.initial_cuts' or was
-            // newly separated this call — is dropped from 'output.cuts' too,
-            // and a caller feeding 'output.cuts' into a follow-up call won't
-            // keep reinstating it.
-            bool minimize = (model.objective_sense == optimizationtools::ObjectiveDirection::Minimize);
-            Value current_value = output.relaxation_solution.objective_value();
-            Value no_baseline_sentinel = (minimize)?
-                -std::numeric_limits<Value>::infinity():
-                std::numeric_limits<Value>::infinity();
-            std::vector<std::pair<std::shared_ptr<const Cut>, Value>> still_solver_cuts;
-            for (const auto& p: solver_cuts) {
-                const std::shared_ptr<const Cut>& cut = p.first;
-                Value value_at_addition = p.second;
-                Value value = cut_value(model, *cut, output.relaxation_solution);
-
-                bool has_slack_below = (value > cut->lower_bound + cut->feasibility_tolerance);
-                bool has_slack_above = (value < cut->upper_bound - cut->feasibility_tolerance);
-                bool eligible_for_removal = has_slack_below && has_slack_above;
-
-                if (eligible_for_removal
-                        && !new_cuts.empty()
-                        && value_at_addition != no_baseline_sentinel) {
-                    Value progress = (minimize)?
-                        (current_value - value_at_addition):
-                        (value_at_addition - current_value);
-                    Value progress_threshold = 0.0001 * std::abs(value_at_addition) + FFOT_TOL;
-                    eligible_for_removal = (progress > progress_threshold);
-                }
-
-                if (eligible_for_removal) {
-                    // Not tracked any further: since 'new_cuts.empty()'
-                    // alone now decides whether the loop keeps going (see
-                    // below), a removal happening here can never be the
-                    // reason for another round.
-                } else {
-                    still_solver_cuts.push_back(p);
-                }
-            }
-            solver_cuts = std::move(still_solver_cuts);
-        }
-
         if (last_round_with_intensified_pricing) {
             // Run a last round with 'PricingSolver::PricingType::Intensified'
             // pricing, with the same set of cuts (see
@@ -2711,8 +2587,7 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
             continue;
         } else if (new_cuts.empty()) {
             // Nothing found this round (cutting planes disabled/capped, or
-            // a genuinely empty attempt): nothing left to try -- including,
-            // as of the removal pass above, any cut that was merely slack.
+            // a genuinely empty attempt): nothing left to try.
             // (This is also, incidentally, the last chance for the next
             // round's 'run_column_generation_attempt' call -- there won't
             // be one -- so the dual-oriented pricing escalation inside the
@@ -2722,14 +2597,7 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
             // it.)
             break;
         } else {
-            // Baseline each newly-activated cut against this round's own
-            // converged relaxation value -- the value the system had right
-            // as it's joining, before it can have had any effect yet (see
-            // 'solver_cuts''s own doc comment for how the removal pass
-            // further up uses this).
-            Value new_cut_baseline_value = output.relaxation_solution.objective_value();
-            for (const std::shared_ptr<const Cut>& cut: new_cuts)
-                solver_cuts.push_back({cut, new_cut_baseline_value});
+            solver_cuts.insert(solver_cuts.end(), new_cuts.begin(), new_cuts.end());
             output.number_of_cutting_plane_iterations++;
             intensified_round = false;
         }
@@ -2740,7 +2608,7 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
         // attempt's own relaxation solution, set right after it ran, above.
     }
 
-    output.cuts = extract_cuts(solver_cuts);
+    output.cuts = remove_inactive_cuts();
     algorithm_formatter.end();
     return output;
 }

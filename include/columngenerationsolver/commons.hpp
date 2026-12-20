@@ -169,8 +169,9 @@ struct Cut
      * Tolerance used when checking whether the cut is still active, i.e.
      * whether its value at the current relaxation solution has slack (on
      * both sides, relative to 'lower_bound'/'upper_bound') beyond this
-     * tolerance, making it a candidate for removal from the active set —
-     * the same check 'Row::feasibility_tolerance' does for rows. Should
+     * tolerance, making it a candidate for removal from the active set at
+     * the end of 'column_generation' — the same check
+     * 'Row::feasibility_tolerance' does for rows. Should
      * reflect the scale of the cut's coefficients, which only the code
      * that creates the cut knows; defaults to 0 (a cut is only ever
      * removed if it has no slack at all), so cut families are opted into

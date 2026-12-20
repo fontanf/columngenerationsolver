@@ -64,9 +64,10 @@ struct ColumnGenerationOutput: Output
     Counter number_of_cutting_plane_iterations = 0;
 
     /**
-     * The full set of cuts active at the end of this call: cuts from the
-     * input cut pool that weren't removed for being inactive, plus any
-     * newly separated during this call that weren't since removed either.
+     * The cuts active at the end of this call: the cuts from the input cut
+     * pool and the cuts separated during this call, without the ones which
+     * are inactive at the final relaxation solution (see
+     * 'Cut::feasibility_tolerance').
      * Self-contained — a caller can feed this directly as the cut pool for
      * a follow-up call without also carrying along the input cut pool
      * separately. Lives here rather than on the base 'Output' since only
