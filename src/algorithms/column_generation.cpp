@@ -204,15 +204,21 @@ struct ColumnGenerationAttemptInput
      * unreachable sentinel (+inf minimizing, -inf maximizing) for the very
      * first iteration, when there is no previous round to compare against.
      * Cutting planes only ever shrink the relaxation's feasible region, so
-     * the optimal value of the master can never get better from one
-     * cutting-plane iteration to the next -- once the current attempt's
-     * relaxation, mid-convergence, gets back to it, it is optimal, and
-     * further 'solve_pricing' calls this round are useless. Only
-     * meaningful for the optimality phase: the
-     * feasibility phase's LP value is a different, non-comparable
-     * objective (see 'solve_feasibility').
+     * a relaxation at least as good as it is likely close to optimal for
+     * the current cuts: then 'separate_cuts' is called before the pricing
+     * (see 'run_column_generation_attempt'). Only meaningful
+     * for the optimality phase: the feasibility phase's LP value is a
+     * different, non-comparable objective (see 'solve_feasibility').
      */
     Value previous_cutting_plane_relaxation_value;
+
+    /**
+     * Separates cuts from 'output.relaxation_solution' and returns 'true'
+     * iff new cuts to activate have been found: then the attempt stops
+     * there, before convergence. Empty if cutting planes can't be added
+     * this round.
+     */
+    const std::function<bool()>& separate_cuts;
 
     // Mutated across the whole 'column_generation()' call, not just this
     // one attempt.
@@ -596,6 +602,13 @@ struct ColumnGenerationAttemptResult
      * retry.
      */
     bool stop_now = false;
+
+    /**
+     * 'true' iff 'ColumnGenerationAttemptInput::separate_cuts' has already
+     * been called on the final relaxation solution, without finding new
+     * cuts.
+     */
+    bool relaxation_solution_separated = false;
 };
 
 /**
@@ -1279,6 +1292,14 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
     // convergence, at the same duals, is useless.
     bool intensified_pricing_at_last_duals = false;
 
+    // Value of 'output.number_of_column_generation_iterations' at the last
+    // 'input.separate_cuts' call, to know whether the final relaxation
+    // solution has already been separated. -1 if it hasn't been called
+    // during this attempt: once a call has found no new cut, the next
+    // separation only happens once the pricing has converged, since
+    // separating at each iteration is expensive and rarely finds cuts.
+    Counter separation_iteration = -1;
+
     // Outer loop: run the (cheap, 'PricingType::Primal') inner column
     // generation loop below to convergence, then -- only when doing so
     // could change whether the current node can be cut, the pricing
@@ -1354,6 +1375,49 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
                 break;
         }
 
+        // Cutting planes only ever shrink the relaxation's feasible region,
+        // so a relaxation at least as good as the one at the end of the
+        // previous cutting-plane iteration is likely close to optimal for
+        // the current cuts: new cuts are searched for first, before new
+        // columns. Otherwise, new
+        // columns are searched for first, and cuts only once the pricing
+        // has converged.
+        bool relaxation_at_least_as_good_as_previous_cutting_plane_round
+            = !input.solve_feasibility
+            && std::isfinite(input.previous_cutting_plane_relaxation_value)
+            && ((input.model.objective_sense == optimizationtools::ObjectiveDirection::Minimize)?
+                    input.output.relaxation_solution_value <= input.previous_cutting_plane_relaxation_value:
+                    input.output.relaxation_solution_value >= input.previous_cutting_plane_relaxation_value);
+        if (relaxation_at_least_as_good_as_previous_cutting_plane_round
+                && input.separate_cuts
+                && separation_iteration == -1) {
+            SolutionBuilder solution_builder;
+            solution_builder.set_model(input.model);
+            for (const auto& p: input.parameters.fixed_columns)
+                solution_builder.add_column(p.first, p.second);
+            for (ColIdx column_id = 0;
+                    column_id < (ColIdx)solver_columns.size();
+                    ++column_id) {
+                if (std::abs(solver->primal(column_id)) < FFOT_TOL)
+                    continue;
+                solution_builder.add_column(
+                        solver_columns[column_id],
+                        solver->primal(column_id));
+            }
+            input.output.relaxation_solution = solution_builder.build();
+            input.output.relaxation_solution_is_feasible = true;
+            separation_iteration = input.output.number_of_column_generation_iterations;
+            if (input.separate_cuts()) {
+                input.algorithm_formatter.print_column_generation_iteration(
+                        input.output.number_of_column_generation_iterations,
+                        input.output.number_of_columns_in_linear_subproblem,
+                        input.output.relaxation_solution_value,
+                        input.output.bound);
+                input.parameters.iteration_callback(input.output);
+                return result;
+            }
+        }
+
         // Get duals from linear programming solver.
         for (RowIdx row_pos = 0; row_pos < input.new_number_of_rows; ++row_pos) {
             duals_out[input.new_rows[row_pos]] = solver->dual(row_pos);
@@ -1399,24 +1463,7 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
         input.output.time_column_pool_search += std::chrono::duration_cast<std::chrono::duration<double>>(
                 end_column_pool_search - start_column_pool_search).count();
 
-        // Cutting planes only ever shrink the relaxation's feasible region,
-        // so the optimal value of the master of this round can't be better
-        // than the previous cutting-plane iteration's optimal value (see
-        // 'ColumnGenerationAttemptInput::
-        // previous_cutting_plane_relaxation_value'), while the value of the
-        // LP over the current columns can't be better than the optimal
-        // value of the master. Once the value of the LP gets back to the
-        // previous value, it is therefore optimal for the master, and the
-        // pricing doesn't need to be called. A worse value doesn't prove
-        // anything: the pricing must be called.
-        bool already_matches_previous_cutting_plane_round
-            = !input.solve_feasibility
-            && std::isfinite(input.previous_cutting_plane_relaxation_value)
-            && ((input.model.objective_sense == optimizationtools::ObjectiveDirection::Minimize)?
-                    input.output.relaxation_solution_value <= input.previous_cutting_plane_relaxation_value:
-                    input.output.relaxation_solution_value >= input.previous_cutting_plane_relaxation_value);
-
-        bool call_pricing = new_columns.empty() && !already_matches_previous_cutting_plane_round;
+        bool call_pricing = new_columns.empty();
 
         // Record, for the *next* iteration's rounding heuristic gate above,
         // whether real pricing is about to be called this iteration.
@@ -2055,6 +2102,8 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
     }
 
     result.has_dummy_column = has_dummy_column;
+    result.relaxation_solution_separated = (separation_iteration
+            == input.output.number_of_column_generation_iterations);
     return result;
 }
 
@@ -2281,13 +2330,132 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
     bool intensified_round = false;
     for (Counter cutting_plane_iteration = 0; ; ++cutting_plane_iteration) {
 
-        // Whether the optimality phase of this round may skip pricing (see
-        // 'already_matches_previous_cutting_plane_round' in
-        // 'run_column_generation_attempt'): then its relaxation is only
-        // optimal over the columns already generated, and no bound is
-        // computed from it.
-        bool pricing_may_be_skipped
-            = (previous_cutting_plane_relaxation_value != no_previous_cutting_plane_relaxation_value);
+        // Cutting planes disabled for this call, or the iteration limit
+        // already reached: no cut can be added this round.
+        bool try_cutting_planes = (parameters.cutting_planes != Activation::Never)
+            && (parameters.maximum_number_of_cutting_plane_iterations == -1
+                    || cutting_plane_iteration < parameters.maximum_number_of_cutting_plane_iterations);
+
+        // Cuts to activate at the end of this round.
+        std::vector<std::shared_ptr<const Cut>> new_cuts;
+
+        // Cuts to activate among violated candidates: the most violated
+        // robust cuts (at most 'maximum_number_of_robust_cuts_per_round'),
+        // or, if none is robust, the single most violated non-robust cut
+        // (see 'Cut::robust').
+        auto select_cuts = [&parameters](
+                std::vector<std::pair<std::shared_ptr<const Cut>, Value>>& violated_cuts)
+        {
+            std::vector<std::shared_ptr<const Cut>> selected_cuts;
+            std::stable_sort(
+                    violated_cuts.begin(),
+                    violated_cuts.end(),
+                    [](const std::pair<std::shared_ptr<const Cut>, Value>& p1,
+                        const std::pair<std::shared_ptr<const Cut>, Value>& p2)
+                    {
+                        return p1.second > p2.second;
+                    });
+            for (const auto& p: violated_cuts) {
+                if (!p.first->robust)
+                    continue;
+                if (parameters.maximum_number_of_robust_cuts_per_round >= 0
+                        && (Counter)selected_cuts.size() >= parameters.maximum_number_of_robust_cuts_per_round) {
+                    break;
+                }
+                selected_cuts.push_back(p.first);
+            }
+            if (selected_cuts.empty() && !violated_cuts.empty())
+                selected_cuts.push_back(violated_cuts.front().first);
+            return selected_cuts;
+        };
+
+        // Sets 'new_cuts' to the cuts to activate, violated by
+        // 'output.relaxation_solution'.
+        auto find_new_cuts = [
+            &model,
+            &output,
+            &solver_cuts,
+            &pending_separated_cuts,
+            &new_cuts,
+            &select_cuts]()
+        {
+            // Look for a still-violated cut among 'pending_separated_cuts'
+            // (the last 'separate_cuts' call's own leftovers) before ever
+            // calling the (potentially expensive) separation routine
+            // again -- a cut that wasn't activated a round or two ago is
+            // often needed very soon, at no cost beyond evaluating it
+            // against the current relaxation. The cuts are selected like
+            // freshly separated cuts below ('select_cuts'): a single
+            // non-robust cut, since adding every violated one at once would
+            // grow the master LP and make the pricing harder faster than
+            // the relaxation actually needs (a later round can always add
+            // another once this one alone no longer suffices), but several
+            // robust cuts, which leave the pricing as hard.
+            {
+                std::vector<std::pair<std::shared_ptr<const Cut>, Value>> violated_cuts;
+                for (const std::shared_ptr<const Cut>& cut: pending_separated_cuts) {
+                    bool already_active = std::find(
+                            solver_cuts.begin(), solver_cuts.end(), cut)
+                        != solver_cuts.end();
+                    if (already_active)
+                        continue;
+                    if (!cut_is_violated(model, *cut, output.relaxation_solution))
+                        continue;
+                    violated_cuts.push_back({cut, cut_violation(model, *cut, output.relaxation_solution)});
+                }
+                new_cuts = select_cuts(violated_cuts);
+            }
+
+            // Only once that has nothing to offer, separate cuts from the
+            // current relaxation solution -- the full feasible one from
+            // Phase 2, or, if Phase 1 stayed inconclusive instead, the
+            // partial one it left behind (dummy columns excluded from it
+            // by construction). A cut found on that partial solution
+            // might let a later Phase 1 attempt restore feasibility where
+            // this one couldn't.
+            if (new_cuts.empty()) {
+                auto start_separation = std::chrono::high_resolution_clock::now();
+                std::vector<std::shared_ptr<const Cut>> separated_cuts
+                    = model.pricing_solver->separate_cuts(output.relaxation_solution);
+                auto end_separation = std::chrono::high_resolution_clock::now();
+                auto time_span_separation = std::chrono::duration_cast<std::chrono::duration<double>>(end_separation - start_separation);
+                output.time_separation += time_span_separation.count();
+
+                // Never trust a 'PricingSolver''s own notion of
+                // "violated" -- it's a pluggable interface, so every cut
+                // this call returns is independently confirmed here
+                // before being trusted at all. Replaces
+                // 'pending_separated_cuts' wholesale (see its own doc
+                // comment) with every cut that passes -- not just the one
+                // chosen to stay active below -- so a round or two from
+                // now can pick up one of this same batch's other cuts
+                // without a fresh separation call.
+                pending_separated_cuts.clear();
+                std::vector<std::pair<std::shared_ptr<const Cut>, Value>> violated_cuts;
+                for (const std::shared_ptr<const Cut>& cut: separated_cuts) {
+                    if (!cut_is_violated(model, *cut, output.relaxation_solution))
+                        continue;
+                    pending_separated_cuts.push_back(cut);
+                    violated_cuts.push_back({cut, cut_violation(model, *cut, output.relaxation_solution)});
+                }
+                new_cuts = select_cuts(violated_cuts);
+            }
+        };
+
+        // See 'ColumnGenerationAttemptInput::separate_cuts'.
+        std::function<bool()> separate_cuts;
+        if (try_cutting_planes) {
+            separate_cuts = [&find_new_cuts, &new_cuts]()
+            {
+                find_new_cuts();
+                return !new_cuts.empty();
+            };
+        }
+
+        // 'true' iff the optimality phase of this round has already called
+        // 'separate_cuts' on its final relaxation solution, without finding
+        // new cuts.
+        bool relaxation_solution_separated = false;
 
         // Round 0 doesn't need its own header -- it's already unambiguous
         // right after the top-level "Column generation" header, with no
@@ -2358,6 +2526,7 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
                     number_of_dual_pricing_calls,
                     number_of_primal_pricings_since_intensified_pricing,
                     previous_cutting_plane_relaxation_value,
+                    separate_cuts,
                     column_pool,
                     output,
                     algorithm_formatter};
@@ -2369,6 +2538,7 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
                 algorithm_formatter.end();
                 return output;
             }
+            relaxation_solution_separated = attempt_result.relaxation_solution_separated;
 
             // Warm-start columns for whichever attempt runs next (the other
             // phase; another cutting-plane round; an escalated pricing level)
@@ -2432,144 +2602,37 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
                 || cutoff_reached(model, parameters, output.bound))
             break;
 
-        // Cutting planes disabled for this call, or the iteration limit already
-        // reached: if the relaxation is genuinely feasible (Phase 2 succeeded),
-        // stop here, exactly like before cuts existed. If it's still only
-        // inconclusive (Phase 1 failed but wasn't proven infeasible), the
-        // dual-oriented pricing escalation inside the next
-        // 'run_column_generation_attempt' call is an independent knob,
-        // unrelated to cutting planes, and still worth a try.
-        bool try_cutting_planes = (parameters.cutting_planes != Activation::Never)
-            && (parameters.maximum_number_of_cutting_plane_iterations == -1
-                    || cutting_plane_iteration < parameters.maximum_number_of_cutting_plane_iterations);
-
         // Whether, if no new cut is activated this round, a last round
         // follows with the same set of cuts and 'PricingSolver::PricingType::
         // Intensified' pricing once 'PricingType::Primal' pricing has
         // converged. If it finds columns, the relaxation changes, and new
-        // cuts may be violated: the loop goes on as usual. It replaces the
-        // last round with pricing (see 'last_round_with_pricing'), which it
-        // includes.
+        // cuts may be violated: the loop goes on as usual.
         bool last_round_with_intensified_pricing = !intensified_round
             && model.pricing_solver->has_intensified_pricing()
             && !parameters.timer.needs_to_end();
 
+        // Cutting planes disabled for this call, or the iteration limit
+        // already reached: if the relaxation is genuinely feasible (Phase 2
+        // succeeded), stop here, exactly like before cuts existed. If it's
+        // still only inconclusive (Phase 1 failed but wasn't proven
+        // infeasible), the dual-oriented pricing escalation inside the next
+        // 'run_column_generation_attempt' call is an independent knob,
+        // unrelated to cutting planes, and still worth a try.
         if (!try_cutting_planes && output.relaxation_solution_is_feasible) {
             if (last_round_with_intensified_pricing) {
                 intensified_round = true;
-                previous_cutting_plane_relaxation_value = no_previous_cutting_plane_relaxation_value;
                 continue;
             }
             break;
         }
 
-        std::vector<std::shared_ptr<const Cut>> new_cuts;
-
-        // Whether a last round with pricing follows this round: when the
-        // separation finds no new cut, but this round may have skipped
-        // pricing (see 'pricing_may_be_skipped'). Its relaxation is then only
-        // optimal over the columns already generated, and gives no bound: the
-        // last round converges the relaxation with the same set of cuts, and
-        // computes the corresponding bound.
-        bool last_round_with_pricing = false;
-
-        if (try_cutting_planes) {
-            // Cuts to activate among violated candidates: the most violated
-            // robust cuts (at most 'maximum_number_of_robust_cuts_per_round'),
-            // or, if none is robust, the single most violated non-robust cut
-            // (see 'Cut::robust').
-            auto select_cuts = [&parameters](
-                    std::vector<std::pair<std::shared_ptr<const Cut>, Value>>& violated_cuts)
-            {
-                std::vector<std::shared_ptr<const Cut>> selected_cuts;
-                std::stable_sort(
-                        violated_cuts.begin(),
-                        violated_cuts.end(),
-                        [](const std::pair<std::shared_ptr<const Cut>, Value>& p1,
-                            const std::pair<std::shared_ptr<const Cut>, Value>& p2)
-                        {
-                            return p1.second > p2.second;
-                        });
-                for (const auto& p: violated_cuts) {
-                    if (!p.first->robust)
-                        continue;
-                    if (parameters.maximum_number_of_robust_cuts_per_round >= 0
-                            && (Counter)selected_cuts.size() >= parameters.maximum_number_of_robust_cuts_per_round) {
-                        break;
-                    }
-                    selected_cuts.push_back(p.first);
-                }
-                if (selected_cuts.empty() && !violated_cuts.empty())
-                    selected_cuts.push_back(violated_cuts.front().first);
-                return selected_cuts;
-            };
-
-            // Look for a still-violated cut among 'pending_separated_cuts'
-            // (the last 'separate_cuts' call's own leftovers) before ever
-            // calling the (potentially expensive) separation routine
-            // again -- a cut that wasn't activated a round or two ago is
-            // often needed very soon, at no cost beyond evaluating it
-            // against the current relaxation. The cuts are selected like
-            // freshly separated cuts below ('select_cuts'): a single
-            // non-robust cut, since adding every violated one at once would
-            // grow the master LP and make the pricing harder faster than
-            // the relaxation actually needs (a later round can always add
-            // another once this one alone no longer suffices), but several
-            // robust cuts, which leave the pricing as hard.
-            {
-                std::vector<std::pair<std::shared_ptr<const Cut>, Value>> violated_cuts;
-                for (const std::shared_ptr<const Cut>& cut: pending_separated_cuts) {
-                    bool already_active = std::find(
-                            solver_cuts.begin(), solver_cuts.end(), cut)
-                        != solver_cuts.end();
-                    if (already_active)
-                        continue;
-                    if (!cut_is_violated(model, *cut, output.relaxation_solution))
-                        continue;
-                    violated_cuts.push_back({cut, cut_violation(model, *cut, output.relaxation_solution)});
-                }
-                new_cuts = select_cuts(violated_cuts);
-            }
-
-            // Only once that has nothing to offer, separate cuts from the
-            // current relaxation solution -- the full feasible one from
-            // Phase 2, or, if Phase 1 stayed inconclusive instead, the
-            // partial one it left behind (dummy columns excluded from it
-            // by construction). A cut found on that partial solution
-            // might let a later Phase 1 attempt restore feasibility where
-            // this one couldn't.
-            if (new_cuts.empty()) {
-                auto start_separation = std::chrono::high_resolution_clock::now();
-                std::vector<std::shared_ptr<const Cut>> separated_cuts
-                    = model.pricing_solver->separate_cuts(output.relaxation_solution);
-                auto end_separation = std::chrono::high_resolution_clock::now();
-                auto time_span_separation = std::chrono::duration_cast<std::chrono::duration<double>>(end_separation - start_separation);
-                output.time_separation += time_span_separation.count();
-
-                // Never trust a 'PricingSolver''s own notion of
-                // "violated" -- it's a pluggable interface, so every cut
-                // this call returns is independently confirmed here
-                // before being trusted at all. Replaces
-                // 'pending_separated_cuts' wholesale (see its own doc
-                // comment) with every cut that passes -- not just the one
-                // chosen to stay active below -- so a round or two from
-                // now can pick up one of this same batch's other cuts
-                // without a fresh separation call.
-                pending_separated_cuts.clear();
-                std::vector<std::pair<std::shared_ptr<const Cut>, Value>> violated_cuts;
-                for (const std::shared_ptr<const Cut>& cut: separated_cuts) {
-                    if (!cut_is_violated(model, *cut, output.relaxation_solution))
-                        continue;
-                    pending_separated_cuts.push_back(cut);
-                    violated_cuts.push_back({cut, cut_violation(model, *cut, output.relaxation_solution)});
-                }
-                new_cuts = select_cuts(violated_cuts);
-            }
-
-            last_round_with_pricing = new_cuts.empty()
-                && pricing_may_be_skipped
-                && output.relaxation_solution_is_feasible
-                && !parameters.timer.needs_to_end();
+        // Separate cuts from the final relaxation solution, unless the
+        // optimality phase already found new cuts before convergence, or
+        // already separated it.
+        if (try_cutting_planes
+                && new_cuts.empty()
+                && !relaxation_solution_separated) {
+            find_new_cuts();
         }
         last_round_with_intensified_pricing = last_round_with_intensified_pricing
             && new_cuts.empty();
@@ -2579,13 +2642,6 @@ const ColumnGenerationOutput columngenerationsolver::column_generation(
             // pricing, with the same set of cuts (see
             // 'last_round_with_intensified_pricing').
             intensified_round = true;
-            previous_cutting_plane_relaxation_value = no_previous_cutting_plane_relaxation_value;
-            continue;
-        } else if (last_round_with_pricing) {
-            // Run a last round with pricing, with the same set of cuts (see
-            // 'last_round_with_pricing'). If its relaxation violates new
-            // cuts, the loop goes on as usual.
-            previous_cutting_plane_relaxation_value = no_previous_cutting_plane_relaxation_value;
             continue;
         } else if (new_cuts.empty()) {
             // Nothing found this round (cutting planes disabled/capped, or
