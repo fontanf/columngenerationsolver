@@ -344,8 +344,9 @@ public:
         /** Cheap, primal-oriented: called every column generation iteration. */
         Primal,
         /**
-         * Primal-oriented, with more effort: called once 'Primal' pricing has
-         * converged, before concluding (see 'solve_pricing').
+         * Primal-oriented, with more effort: called periodically instead of
+         * 'Primal', and once 'Primal' pricing has converged, before
+         * concluding (see 'solve_pricing').
          */
         Intensified,
         /** Expensive, dual-oriented: called at most twice per call, only to prove a bound. */
@@ -379,9 +380,12 @@ public:
      *   to justify calling it at all -- e.g. an exact algorithm kept in
      *   reserve behind a cheaper 'Primal' heuristic. Never called unless
      *   'has_pricing_bound' returns 'true'.
-     * - 'Intensified': called by 'column_generation' once 'Primal' pricing
-     *   alone has converged, when the separation finds no cut (or cutting
-     *   planes are disabled), and right before a 'Dual' call. A heuristic
+     * - 'Intensified': called by 'column_generation' instead of 'Primal'
+     *   every 'ColumnGenerationParameters::
+     *   number_of_primal_pricings_between_intensified_pricings' 'Primal'
+     *   pricing calls, once 'Primal' pricing alone has converged, when the
+     *   separation finds no cut (or cutting planes are disabled), and right
+     *   before a 'Dual' call. A heuristic
      *   search with more effort than 'Primal', e.g. one which doesn't
      *   reuse the data of the previous calls. If it finds columns, the
      *   column generation goes on with 'Primal' pricing. Never called unless

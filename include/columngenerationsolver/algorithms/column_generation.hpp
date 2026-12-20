@@ -153,6 +153,16 @@ struct ColumnGenerationParameters: Parameters
     Counter maximum_number_of_robust_cuts_per_round = 50;
 
     /**
+     * Number of 'PricingSolver::PricingType::Primal' pricing calls, counted
+     * since the last 'PricingSolver::PricingType::Intensified' pricing call,
+     * after which the next primal pricing call is replaced by an intensified
+     * pricing call, without internal diving (see
+     * 'PricingSolver::solve_pricing'). If negative, the intensified pricing
+     * is only called once the primal pricing has converged.
+     */
+    Counter number_of_primal_pricings_between_intensified_pricings = 16;
+
+    /**
      * Objective cutoff: this call need not find or prove anything for a
      * solution that would not be strictly better than this value
      * (sense-aware: strictly less for Minimize, strictly greater for
@@ -253,6 +263,7 @@ struct ColumnGenerationParameters: Parameters
             << std::setw(width) << std::left << "Maximum number of iterations: " << maximum_number_of_iterations << std::endl
             << std::setw(width) << std::left << "Maximum number of cutting-plane iterations: " << maximum_number_of_cutting_plane_iterations << std::endl
             << std::setw(width) << std::left << "Max. robust cuts per round: " << maximum_number_of_robust_cuts_per_round << std::endl
+            << std::setw(width) << std::left << "Primal pricings between intensified pricings: " << number_of_primal_pricings_between_intensified_pricings << std::endl
             << std::setw(width) << std::left << "Objective cutoff: " << objective_cutoff << std::endl
             << std::setw(width) << std::left << "Optimality tolerance: " << optimality_tolerance << std::endl
             << std::setw(width) << std::left << "Tabu size: " << tabu.size() << std::endl
@@ -273,6 +284,7 @@ struct ColumnGenerationParameters: Parameters
                 {"MaximumNumberOfIterations", maximum_number_of_iterations},
                 {"MaximumNumberOfCuttingPlaneIterations", maximum_number_of_cutting_plane_iterations},
                 {"MaximumNumberOfRobustCutsPerRound", maximum_number_of_robust_cuts_per_round},
+                {"NumberOfPrimalPricingsBetweenIntensifiedPricings", number_of_primal_pricings_between_intensified_pricings},
                 {"ObjectiveCutoff", objective_cutoff},
                 {"OptimalityTolerance", optimality_tolerance},
                 {"TabuSize", tabu.size()},
