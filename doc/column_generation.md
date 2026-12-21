@@ -39,7 +39,7 @@ If dummy columns remain when the feasibility phase converges, the result is eith
 
 ### Dual pricing
 
-A pricing solver can implement a second, more expensive pricing (`PricingType::Dual`, enabled by `PricingSolver::has_pricing_bound`), for example an exact algorithm behind a heuristic `PricingType::Primal` pricing. Once the primal pricing has converged, it is called (at most twice per call to `column_generation`, at $\pi^{\text{out}}$) only if succeeding could cut the node: in the feasibility phase if dummy columns remain, in the optimality phase if the relaxation value already reaches `objective_cutoff`. `overcost_goal` tells it which `overcost` is enough. If it finds new columns, column generation continues.
+A pricing solver can implement a second, more expensive pricing (`PricingType::Dual`, enabled by `PricingSolver::has_pricing_bound` and by `dual_pricing`), for example an exact algorithm behind a heuristic `PricingType::Primal` pricing. Once the primal pricing has converged, it is called (at most twice per call to `column_generation`, at $\pi^{\text{out}}$) only if succeeding could cut the node: in the feasibility phase if dummy columns remain, in the optimality phase if the relaxation value already reaches `objective_cutoff`. `overcost_goal` tells it which `overcost` is enough. If it finds new columns, column generation continues.
 
 ### Intensified pricing
 
@@ -134,6 +134,7 @@ In the feasibility phase, the objective of the LP is the cost of the dummy colum
 | `maximum_number_of_cutting_plane_iterations` | -1 | Cutting-plane rounds |
 | `number_of_primal_pricings_between_intensified_pricings` | 16 | Primal pricing calls after which the next one is replaced by an intensified pricing call; if negative, the intensified pricing is only called at convergence |
 | `objective_cutoff` | $+\infty$ (none) | Stop as soon as the bound shows that no solution strictly better than this value exists |
+| `dual_pricing` | true | Enable the dual pricing calls (see Dual pricing) |
 | `optimality_tolerance` | 0 | A column is added if its reduced cost is below $-$tolerance (minimization) |
 | `static_wentges_smoothing_parameter` | 0 | $\alpha$ |
 | `self_adjusting_wentges_smoothing` | false | Adjust $\alpha$ during the algorithm |

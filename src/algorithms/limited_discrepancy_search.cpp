@@ -191,6 +191,11 @@ const LimitedDiscrepancySearchOutput columngenerationsolver::limited_discrepancy
                 column_generation_parameters.maximum_number_of_cutting_plane_iterations
                     = maximum_number_of_cutting_plane_iterations;
             }
+            // The dual pricing is only called at the root node: the bound of
+            // the search is the one of the root node, and the other nodes are
+            // pruned on their relaxation (see 'bound').
+            if (node->depth > 0)
+                column_generation_parameters.dual_pricing = false;
             column_generation_parameters.new_solution_callback = [&algorithm_formatter](
                     const Output& cg_output)
             {
