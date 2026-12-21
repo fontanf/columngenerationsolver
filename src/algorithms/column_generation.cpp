@@ -1952,7 +1952,8 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
     //   even in the best case (this value turning out to already be the
     //   true LP optimum), the node would be cut, so it's worth spending
     //   the effort to find out for sure.
-    // Only tried at all if the pricing solver actually has something to
+    // Only tried at all if enabled ('ColumnGenerationParameters::
+    // dual_pricing') and if the pricing solver actually has something to
     // offer there ('PricingSolver::has_pricing_bound'), and capped at
     // 'input.number_of_dual_pricing_calls < 2' (shared across the whole
     // 'column_generation()' call, not just this attempt).
@@ -1960,6 +1961,7 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
         has_dummy_column:
         cutoff_reached(input.model, input.parameters, input.output.relaxation_solution_value);
     bool dual_pricing = eligible_for_dual_pricing
+        && input.parameters.dual_pricing
         && input.model.pricing_solver->has_pricing_bound()
         && input.number_of_dual_pricing_calls < 2;
 

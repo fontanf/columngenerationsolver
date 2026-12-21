@@ -8,7 +8,7 @@ A diving heuristic with backtracking (the "diving with limited discrepancy" of S
 
 A node is defined by the columns fixed on the path from the root (see [greedy](greedy.md#fixed-columns): fixing a column to $v$ means that its value is at least $v$) and by a set of tabu columns (`ColumnGenerationParameters::tabu`): columns that the column generation of the node never adds to the LP. A column fixed to $v$ and tabu has value exactly $v$.
 
-Each node is solved by column generation, warm-started from the columns of the relaxation solution of its parent, with the column pool of all the columns generated so far, and the cuts active at the end of its parent (cuts are not shared between branches, since a cut separated on one branch may not be valid on another). Then:
+Each node is solved by column generation, warm-started from the columns of the relaxation solution of its parent, with the column pool of all the columns generated so far, and the cuts active at the end of its parent (cuts are not shared between branches, since a cut separated on one branch may not be valid on another). The [dual pricing](column_generation.md#dual-pricing) is only called at the root node: the bound of the search is the one of the root node, and the other nodes are pruned on their relaxation, so a proof of infeasibility or a bound reaching the cutoff isn't worth its cost there. Then:
 * if the relaxation is infeasible, the node is pruned;
 * if the node can't contain a solution better than the cutoff (see Pruning), it is pruned;
 * if the relaxation solution is integer, it is a solution, and the node has no children;

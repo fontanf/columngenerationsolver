@@ -184,6 +184,12 @@ struct ColumnGenerationParameters: Parameters
     Value objective_cutoff = std::numeric_limits<Value>::infinity();
 
     /**
+     * Enable the 'PricingSolver::PricingType::Dual' pricing calls (see
+     * 'PricingSolver::has_pricing_bound').
+     */
+    bool dual_pricing = true;
+
+    /**
      * Tolerance for the reduced cost optimality check.
      *
      * A column is only added when its reduced cost is strictly below
@@ -266,6 +272,7 @@ struct ColumnGenerationParameters: Parameters
             << std::setw(width) << std::left << "Max. robust cuts per round: " << maximum_number_of_robust_cuts_per_round << std::endl
             << std::setw(width) << std::left << "Primal pricings between intensified pricings: " << number_of_primal_pricings_between_intensified_pricings << std::endl
             << std::setw(width) << std::left << "Objective cutoff: " << objective_cutoff << std::endl
+            << std::setw(width) << std::left << "Dual pricing: " << dual_pricing << std::endl
             << std::setw(width) << std::left << "Optimality tolerance: " << optimality_tolerance << std::endl
             << std::setw(width) << std::left << "Tabu size: " << tabu.size() << std::endl
             << std::setw(width) << std::left << "Rounding heuristic infeasibility threshold: " << rounding_heuristic_infeasibility_threshold << std::endl
@@ -287,6 +294,7 @@ struct ColumnGenerationParameters: Parameters
                 {"MaximumNumberOfRobustCutsPerRound", maximum_number_of_robust_cuts_per_round},
                 {"NumberOfPrimalPricingsBetweenIntensifiedPricings", number_of_primal_pricings_between_intensified_pricings},
                 {"ObjectiveCutoff", objective_cutoff},
+                {"DualPricing", dual_pricing},
                 {"OptimalityTolerance", optimality_tolerance},
                 {"TabuSize", tabu.size()},
                 {"RoundingHeuristicInfeasibilityThreshold", rounding_heuristic_infeasibility_threshold},
