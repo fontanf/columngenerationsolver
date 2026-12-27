@@ -43,7 +43,7 @@ A pricing solver can implement a second, more expensive pricing (`PricingType::D
 
 ### Intensified pricing
 
-A pricing solver can also implement a primal pricing with more effort (`PricingType::Intensified`, enabled by `PricingSolver::has_intensified_pricing`), for example a heuristic which doesn't reuse the data of the previous calls. After every `number_of_primal_pricings_between_intensified_pricings` primal pricing calls, it replaces the next primal pricing call (at the same separation point, without internal diving). Once the primal pricing has converged, it is also called at $\pi^{\text{out}}$ before a dual pricing call, and in a last cutting-plane round with the same set of cuts when the separation finds no new cut (or cutting planes are disabled). If it finds new columns, column generation continues with the primal pricing.
+A pricing solver can also implement a primal pricing with more effort (`PricingType::Intensified`, enabled by `PricingSolver::has_intensified_pricing`), for example a heuristic which doesn't reuse the data of the previous calls. Every `number_of_primal_pricings_between_intensified_pricings` primal pricing calls, it is also called after the primal pricing call, at the same separation point and without internal diving, and its columns are added to those of the primal pricing: it doesn't replace the primal pricing call, since it may miss the columns that the primal pricing finds. Once the primal pricing has converged, it is also called at $\pi^{\text{out}}$ before a dual pricing call, and in a last cutting-plane round with the same set of cuts when the separation finds no new cut (or cutting planes are disabled). If it finds new columns, column generation continues with the primal pricing.
 
 ### Cutting planes
 
@@ -132,7 +132,7 @@ In the feasibility phase, the objective of the LP is the cost of the dummy colum
 | `solver_name` | CLP | LP solver: CLP, HiGHS, Xpress, CPLEX or Knitro (depending on the build) |
 | `maximum_number_of_iterations` | -1 (no limit) | Iterations, shared by both phases |
 | `maximum_number_of_cutting_plane_iterations` | -1 | Cutting-plane rounds |
-| `number_of_primal_pricings_between_intensified_pricings` | 16 | Primal pricing calls after which the next one is replaced by an intensified pricing call; if negative, the intensified pricing is only called at convergence |
+| `number_of_primal_pricings_between_intensified_pricings` | 16 | Primal pricing calls after which an intensified pricing call is made after the primal pricing call; if negative, the intensified pricing is only called at convergence |
 | `objective_cutoff` | $+\infty$ (none) | Stop as soon as the bound shows that no solution strictly better than this value exists |
 | `dual_pricing` | true | Enable the dual pricing calls (see Dual pricing) |
 | `optimality_tolerance` | 0 | A column is added if its reduced cost is below $-$tolerance (minimization) |

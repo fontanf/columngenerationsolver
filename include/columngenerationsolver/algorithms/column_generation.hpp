@@ -156,10 +156,11 @@ struct ColumnGenerationParameters: Parameters
     /**
      * Number of 'PricingSolver::PricingType::Primal' pricing calls, counted
      * since the last 'PricingSolver::PricingType::Intensified' pricing call,
-     * after which the next primal pricing call is replaced by an intensified
-     * pricing call, without internal diving (see
-     * 'PricingSolver::solve_pricing'). If negative, the intensified pricing
-     * is only called once the primal pricing has converged.
+     * after which an intensified pricing call is made after the primal
+     * pricing call, at the same separation point and without internal
+     * diving (see 'PricingSolver::solve_pricing'). If negative, the
+     * intensified pricing is only called once the primal pricing has
+     * converged.
      */
     Counter number_of_primal_pricings_between_intensified_pricings = 16;
 
