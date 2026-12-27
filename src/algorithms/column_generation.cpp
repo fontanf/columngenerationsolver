@@ -1616,17 +1616,7 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
                     (input.parameters.internal_diving == Activation::Always)
                     || (input.parameters.internal_diving == Activation::Initial
                             && input.cutting_plane_iteration == 0);
-                // Every 'ColumnGenerationParameters::
-                // number_of_primal_pricings_between_intensified_pricings'
-                // 'PricingType::Primal' pricing calls, call the
-                // 'PricingType::Intensified' pricing instead, without
-                // internal diving.
-                bool intensified_pricing
-                    = input.parameters.number_of_primal_pricings_between_intensified_pricings >= 0
-                    && input.number_of_primal_pricings_since_intensified_pricing
-                    >= input.parameters.number_of_primal_pricings_between_intensified_pricings
-                    && input.model.pricing_solver->has_intensified_pricing();
-                if (intensified_pricing || !use_internal_diving) {
+                if (!use_internal_diving) {
                     auto pricing_output = input.model.pricing_solver->solve_pricing(
                             input.solve_feasibility,
                             input.parameters.fixed_columns,
@@ -1634,8 +1624,6 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
                             input.parameters.tabu,
                             duals_sep,
                             cut_duals,
-                            (intensified_pricing)?
-                            PricingSolver::PricingType::Intensified:
                             PricingSolver::PricingType::Primal,
                             no_overcost_goal(input.model));
                     all_columns = pricing_output.columns;
@@ -1750,12 +1738,46 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
                 auto time_span_pricing = std::chrono::duration_cast<std::chrono::duration<double>>(end_pricing - start_pricing);
                 input.output.time_pricing += time_span_pricing.count();
                 input.output.number_of_pricings++;
+                input.number_of_primal_pricings_since_intensified_pricing++;
+
+                // Every 'ColumnGenerationParameters::
+                // number_of_primal_pricings_between_intensified_pricings'
+                // 'PricingType::Primal' pricing calls, also call the
+                // 'PricingType::Intensified' pricing, after the primal
+                // pricing, at the same separation point and without internal
+                // diving: its columns are added to the ones of the primal
+                // pricing. It is called after the primal pricing rather than
+                // instead of it, since it may miss the columns that the
+                // primal pricing finds, e.g. if it runs other algorithms.
+                bool intensified_pricing
+                    = input.parameters.number_of_primal_pricings_between_intensified_pricings >= 0
+                    && input.number_of_primal_pricings_since_intensified_pricing
+                    >= input.parameters.number_of_primal_pricings_between_intensified_pricings
+                    && input.model.pricing_solver->has_intensified_pricing();
                 if (intensified_pricing) {
-                    input.output.time_intensified_pricing += time_span_pricing.count();
+                    auto start_intensified_pricing = std::chrono::high_resolution_clock::now();
+                    auto pricing_output = input.model.pricing_solver->solve_pricing(
+                            input.solve_feasibility,
+                            input.parameters.fixed_columns,
+                            input.parameters.branching_decisions,
+                            input.parameters.tabu,
+                            duals_sep,
+                            cut_duals,
+                            PricingSolver::PricingType::Intensified,
+                            no_overcost_goal(input.model));
+                    apply_overcost(pricing_output.overcost, duals_sep, cut_duals);
+                    for (const auto& column: pricing_output.columns) {
+                        input.model.check_generated_column(column);
+                        all_columns.push_back(column);
+                    }
+                    auto end_intensified_pricing = std::chrono::high_resolution_clock::now();
+                    double intensified_pricing_time = std::chrono::duration_cast<std::chrono::duration<double>>(
+                            end_intensified_pricing - start_intensified_pricing).count();
+                    input.output.time_pricing += intensified_pricing_time;
+                    input.output.time_intensified_pricing += intensified_pricing_time;
+                    input.output.number_of_pricings++;
                     input.output.number_of_intensified_pricings++;
                     input.number_of_primal_pricings_since_intensified_pricing = 0;
-                } else {
-                    input.number_of_primal_pricings_since_intensified_pricing++;
                 }
                 if (alpha_cur == 0 && beta == 0)
                     input.output.number_of_no_stab_pricings++;
