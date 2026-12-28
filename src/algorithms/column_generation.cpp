@@ -1398,7 +1398,9 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
             for (ColIdx column_id = 0;
                     column_id < (ColIdx)solver_columns.size();
                     ++column_id) {
-                if (std::abs(solver->primal(column_id)) < FFOT_TOL)
+                // Columns with a small value are kept: see the computation
+                // of the relaxation solution at the end.
+                if (solver->primal(column_id) == 0)
                     continue;
                 solution_builder.add_column(
                         solver_columns[column_id],
@@ -1921,9 +1923,11 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
     for (ColIdx column_id = 0;
             column_id < (ColIdx)solver_columns.size();
             ++column_id) {
-        if (std::abs(solver->primal(column_id)) < FFOT_TOL)
+        if (solver->primal(column_id) == 0)
             continue;
         if (solver_columns[column_id] == nullptr) {
+            if (std::abs(solver->primal(column_id)) < FFOT_TOL)
+                continue;
             has_dummy_column = true;
             //RowIdx row_orig_id = input.new_rows[dummy_column_rows[column_id]];
             //std::cout << "dummy column id " << column_id
@@ -1941,11 +1945,17 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
                 ss << "solver_columns[column_id]->upper_bound " << solver_columns[column_id]->upper_bound << std::endl;
                 throw std::runtime_error(ss.str());
             }
+            // Columns with a small value are kept in the relaxation
+            // solution: with large coefficients, their contribution to the
+            // rows might exceed the tolerance of the feasibility check of
+            // the solution.
             solution_builder.add_column(
                     solver_columns[column_id],
                     solver->primal(column_id));
-            if (input.solve_feasibility)
+            if (input.solve_feasibility
+                    && std::abs(solver->primal(column_id)) >= FFOT_TOL) {
                 nonzero_real_columns.push_back(solver_columns[column_id]);
+            }
         }
     }
 
