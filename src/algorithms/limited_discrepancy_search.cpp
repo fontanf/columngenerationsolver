@@ -301,6 +301,7 @@ const LimitedDiscrepancySearchOutput columngenerationsolver::limited_discrepancy
             output.number_of_intensified_pricings += cg_output.number_of_intensified_pricings;
             output.time_column_pool_search += cg_output.time_column_pool_search;
             output.time_lp_construction += cg_output.time_lp_construction;
+            output.time_column_addition += cg_output.time_column_addition;
             output.time_dummy_free_verification += cg_output.time_dummy_free_verification;
             output.time_separation += cg_output.time_separation;
             output.time_rounding_heuristic += cg_output.time_rounding_heuristic;

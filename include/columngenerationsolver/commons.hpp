@@ -1366,6 +1366,15 @@ struct Output: optimizationtools::Output
     double time_lp_construction = 0.0;
 
     /**
+     * Time spent adding the columns found by the pricing to the master LP
+     * during the iterations, including the computation of their
+     * coefficients in the active cuts. Included in, not additional to,
+     * 'time'; not part of 'time_lp_construction' (which only covers the
+     * construction of the LP before the iterations start).
+     */
+    double time_column_addition = 0.0;
+
+    /**
      * Time spent re-verifying a magnitude-based "no dummy column"
      * verdict by building and solving a small dedicated LP restricted to
      * exactly the nonzero real columns in question (see
@@ -1484,6 +1493,7 @@ struct Output: optimizationtools::Output
             {"RoundingHeuristicTime", time_rounding_heuristic},
             {"DummyFreeVerificationTime", time_dummy_free_verification},
             {"LpConstructionTime", time_lp_construction},
+            {"ColumnAdditionTime", time_column_addition},
             {"NumberOfColumnGenerationIterations", number_of_column_generation_iterations},
         };
     }
@@ -1510,6 +1520,7 @@ struct Output: optimizationtools::Output
             << std::setw(width) << std::left << "Rounding heuristic time: " << time_rounding_heuristic << std::endl
             << std::setw(width) << std::left << "Dummy-free verification time: " << time_dummy_free_verification << std::endl
             << std::setw(width) << std::left << "LP construction time: " << time_lp_construction << std::endl
+            << std::setw(width) << std::left << "Column addition time: " << time_column_addition << std::endl
             << std::setw(width) << std::left << "Number of CG iterations: " << number_of_column_generation_iterations << std::endl
             << std::setw(width) << std::left << "Number of new columns: " << columns.size() << std::endl
             ;
