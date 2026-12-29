@@ -1199,6 +1199,16 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
          &solver_generated_columns, &solver](
             const std::vector<std::shared_ptr<const Column>>& columns)
     {
+        if (columns.empty())
+            return;
+        auto start_column_addition = std::chrono::high_resolution_clock::now();
+        // Add all the columns at once: adding them one by one may copy the
+        // whole matrix of the LP at each addition.
+        std::vector<std::vector<RowIdx>> row_ids;
+        std::vector<std::vector<Value>> row_coefficients;
+        std::vector<Value> objective_coefficients;
+        std::vector<Value> lower_bounds(columns.size(), 0);
+        std::vector<Value> upper_bounds(columns.size(), std::numeric_limits<double>::infinity());
         for (const std::shared_ptr<const Column>& column: columns) {
             std::vector<RowIdx> ri;
             std::vector<Value> rc;
@@ -1216,14 +1226,21 @@ ColumnGenerationAttemptResult run_column_generation_attempt(
             append_cut_coefficients(*column, ri, rc);
             solver_columns.push_back(column);
             solver_generated_columns.insert(column);
-            solver->add_column(
-                    ri,
-                    rc,
-                    input.solve_feasibility? 0: column->objective_coefficient,
-                    0,
-                    std::numeric_limits<double>::infinity());
+            row_ids.push_back(std::move(ri));
+            row_coefficients.push_back(std::move(rc));
+            objective_coefficients.push_back(
+                    input.solve_feasibility? 0: column->objective_coefficient);
             input.output.number_of_columns_in_linear_subproblem++;
         }
+        solver->add_columns(
+                row_ids,
+                row_coefficients,
+                objective_coefficients,
+                lower_bounds,
+                upper_bounds);
+        auto end_column_addition = std::chrono::high_resolution_clock::now();
+        input.output.time_column_addition += std::chrono::duration_cast<std::chrono::duration<double>>(
+                end_column_addition - start_column_addition).count();
     };
 
     // Filter a 'PricingType::Dual' pricing call's returned columns down to
